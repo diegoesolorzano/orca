@@ -39,45 +39,54 @@ async function copyGitCryptKeysToWorktree(
   await cp(gitCryptDir, join(worktreeGitDir, 'git-crypt'), { recursive: true, force: false })
 }
 
-export type GitCryptWorktreeAddPlan = { gitCryptDir: string | null; deferCheckout: boolean }
+export type GitCryptWorktreeAddPlan = {
+  gitCryptDir: string | null
+  deferCheckout: boolean
+  repoPath: string
+  createdBranch: boolean
+}
 
+/** Plans git-crypt handling and appends `--no-checkout` to the `worktree add` args when needed. */
 export async function planGitCryptWorktreeAdd(
   repoPath: string,
-  noCheckout: boolean
+  noCheckout: boolean,
+  worktreeAddArgs: string[],
+  options: { checkoutExistingBranch?: boolean }
 ): Promise<GitCryptWorktreeAddPlan> {
   const gitCryptDir = await getGitCryptKeysDir(repoPath)
-  return { gitCryptDir, deferCheckout: gitCryptDir !== null && !noCheckout }
+  const deferCheckout = gitCryptDir !== null && !noCheckout
+  if (noCheckout || deferCheckout) {
+    worktreeAddArgs.push('--no-checkout')
+  }
+  return { gitCryptDir, deferCheckout, repoPath, createdBranch: !options.checkoutExistingBranch }
 }
 
 /** Copies the keys, then runs the checkout that `addWorktree` deferred, rolling back on failure. */
 export async function finishGitCryptWorktreeCheckout(
   plan: GitCryptWorktreeAddPlan,
-  args: {
-    repoPath: string
-    worktreePath: string
-    branch: string
-    checkoutWorkersArgs: string[]
-    createdBranch: boolean
-  }
+  worktreePath: string,
+  branch: string,
+  checkoutWorkersArgs: string[]
 ): Promise<void> {
   if (!plan.gitCryptDir) {
     return
   }
-  await copyGitCryptKeysToWorktree(plan.gitCryptDir, args.worktreePath)
+  await copyGitCryptKeysToWorktree(plan.gitCryptDir, worktreePath)
   if (!plan.deferCheckout) {
     return
   }
   try {
-    await gitExecFileAsync([...args.checkoutWorkersArgs, 'checkout', args.branch], {
-      cwd: args.worktreePath
+    await gitExecFileAsync([...checkoutWorkersArgs, 'checkout', branch], {
+      cwd: worktreePath,
+      admissionClass: 'checkout'
     })
   } catch (error) {
     // Why: mirror addSparseWorktree's rollback — a fileless worktree is
     // half-created state the user would otherwise clean up manually.
     try {
-      await removeWorktree(args.repoPath, args.worktreePath, true, {
-        deleteBranch: args.createdBranch,
-        forceBranchDelete: args.createdBranch
+      await removeWorktree(plan.repoPath, worktreePath, true, {
+        deleteBranch: plan.createdBranch,
+        forceBranchDelete: plan.createdBranch
       })
     } catch {
       // Why: surface the original checkout failure, not the cleanup one.

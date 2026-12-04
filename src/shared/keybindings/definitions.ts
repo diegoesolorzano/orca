@@ -13,6 +13,7 @@ import type { TuiAgent } from '../agent-launch/catalog/tui-agent'
 import { KEYBINDING_DEFINITION_CORE_1 } from './definitions-core-1'
 import { KEYBINDING_DEFINITION_CORE_2 } from './definitions-core-2'
 import { KEYBINDING_DEFINITION_CORE_3 } from './definitions-core-3'
+import { FORK_TERMINAL_REDRAW_KEYBINDING } from './definitions-fork-terminal-redraw'
 import { KEYBINDING_DEFINITION_CORE_4 } from './definitions-core-4'
 
 export function agentTabActionId(agent: TuiAgent): AgentTabActionId {
@@ -42,6 +43,7 @@ export const KEYBINDING_DEFINITIONS: readonly KeybindingDefinition[] = [
   ...KEYBINDING_DEFINITION_CORE_1,
   ...KEYBINDING_DEFINITION_CORE_2,
   ...KEYBINDING_DEFINITION_CORE_3,
+  FORK_TERMINAL_REDRAW_KEYBINDING,
   ...KEYBINDING_DEFINITION_CORE_4,
   ...buildAgentTabKeybindingDefinitions()
 ]
@@ -69,17 +71,12 @@ const DEFINITION_IDS = new Set<KeybindingActionId>(
   KEYBINDING_DEFINITIONS.map((definition) => definition.id)
 )
 
-// Each digit-index action is one remappable row: canonicalize to 1, but match any digit 1–9.
-export const DIGIT_INDEX_ACTION_IDS: readonly KeybindingActionId[] = [
-  'tab.selectByIndex',
-  'workspace.selectByIndex'
-]
-
-export const DIGIT_INDEX_KEY_PATTERN = /^[1-9]$/
-
-export function isDigitIndexActionId(actionId: KeybindingActionId): boolean {
-  return DIGIT_INDEX_ACTION_IDS.includes(actionId)
-}
+export {
+  DIGIT_INDEX_ACTION_IDS,
+  DIGIT_INDEX_KEY_PATTERN,
+  isDigitIndexActionId,
+  getKeybindingPlatform
+} from './definitions-support'
 
 export function isKeybindingActionId(value: string): value is KeybindingActionId {
   return DEFINITION_IDS.has(value as KeybindingActionId) || isPluginKeybindingActionId(value)
@@ -96,8 +93,4 @@ export function isPluginKeybindingActionId(value: string): value is PluginKeybin
 
 export function getKeybindingDefinition(actionId: KeybindingActionId): KeybindingDefinition | null {
   return DEFINITIONS_BY_ID.get(actionId) ?? null
-}
-
-export function getKeybindingPlatform(platform: NodeJS.Platform): 'darwin' | 'linux' | 'win32' {
-  return platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'win32' : 'linux'
 }

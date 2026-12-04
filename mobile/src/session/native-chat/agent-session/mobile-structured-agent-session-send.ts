@@ -5,17 +5,18 @@ import {
   structuredAgentSessionSendBody,
   type StructuredAgentSessionAttachment
 } from '../../../../../src/shared/agent-session/requests/structured-agent-session-send-mutation'
-import { structuredAgentSessionBlocksTooLarge } from '../../../../../src/shared/rpc-contract/structured-agent-session-message-params'
+import { structuredAgentSessionBlocksTooLarge } from '../../../../../src/shared/rpc-contract/structured-agent-session/structured-agent-session-message-params'
 import { AGENT_SESSION_MESSAGE_TOO_LARGE_PARTS } from '../../../../../src/shared/agent-session/failures/agent-session-refusal-notice'
 import { mobileAgentSessionWriteNoticeText } from './agent-session-write-notice-copy'
 import type { RpcClient } from '../../../transport/rpc/rpc-client-contract'
-import type { MobileNativeChatSendOutcome } from '../composer/mobile-native-chat-send'
+import type { MobileNativeChatSendOutcome } from '../composer/delivery/mobile-native-chat-send'
 import {
   requestStructuredAgentSessionMutation,
   timeoutForDeadline
 } from './mobile-structured-agent-session-rpc'
-import { mobileStructuredSendDelivery } from '../composer/mobile-structured-send-delivery'
-import type { MobileNativeChatSendErrorReporter } from '../composer/use-mobile-native-chat-send-error'
+import { mobileStructuredSendDelivery } from '../composer/delivery/mobile-structured-send-delivery'
+import type { MobileNativeChatSendErrorReporter } from '../composer/delivery/use-mobile-native-chat-send-error'
+import { translate } from '../../../i18n/mobile-i18n'
 
 export async function sendMobileStructuredAgentSessionMessage(input: {
   client: RpcClient
@@ -37,6 +38,8 @@ export async function sendMobileStructuredAgentSessionMessage(input: {
   clientMessageId: string
   onError: MobileNativeChatSendErrorReporter
   onAccepted?: (cursor: AgentJournalCursor | undefined) => void
+  /** The chat's computer's shared update line, for a refusal only an update fixes. */
+  hostUpdate?: string
 }): Promise<MobileNativeChatSendOutcome> {
   const timeoutMs = timeoutForDeadline(input.deadline)
   if (timeoutMs === null) {
@@ -46,7 +49,9 @@ export async function sendMobileStructuredAgentSessionMessage(input: {
   const body = structuredAgentSessionSendBody(input.text, input.attachments, input.skills)
   // The host refuses it unexplained, so say why here and keep the draft.
   if (structuredAgentSessionBlocksTooLarge(body.blocks)) {
-    input.onError(mobileAgentSessionWriteNoticeText(AGENT_SESSION_MESSAGE_TOO_LARGE_PARTS))
+    input.onError(
+      mobileAgentSessionWriteNoticeText(AGENT_SESSION_MESSAGE_TOO_LARGE_PARTS, translate)
+    )
     return 'rejected'
   }
   // Use one operation id per Send action so separate taps cannot replay each other.
@@ -66,7 +71,8 @@ export async function sendMobileStructuredAgentSessionMessage(input: {
         : {})
     },
     clientOperationId: input.clientMessageId,
-    timeoutMs
+    timeoutMs,
+    ...(input.hostUpdate ? { hostUpdate: input.hostUpdate } : {})
   })
   const outcome = mobileStructuredSendDelivery(result)
   if (outcome.error !== null) {

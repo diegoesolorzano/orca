@@ -1,21 +1,20 @@
 import { GitCommandTimeoutError } from '../../../../shared/git/commands/git-command-timeout'
-import { resolveWorktreeAddBaseRef } from '../../../../shared/worktree/base-ref'
-import type {
-  LocalBaseRefRefreshResult,
-  LocalBaseRefUpdateSuggestion
-} from '../../../../shared/worktree/base-ref-drift-types'
-import { windowsLongPathGitArgs } from '../../../../shared/windows-long-path-git-args'
-import { checkoutWorkersGitArgs } from '../../command-runner/checkout-workers-git-args'
+import { resolveWorktreeAddBaseRef } from '../../../../shared/worktree/base-refs/base-ref'
+import type { LocalBaseRefRefreshResult } from '../../../../shared/worktree/base-refs/base-ref-drift-types'
+import { windowsLongPathGitArgs } from '../../../../shared/git/compatibility/windows-long-path-git-args'
+import { checkoutWorkersGitArgs } from './checkout-workers-git-args'
 import { withRepoRefMaintenancePaused } from '../../refs/maintenance/local-repo-ref-maintenance'
 import { gitExecFileAsync } from '../../command-runner/git-exec-file'
+import { gitConfigWrite } from './worktree-config-write'
 import { runWithGitReadCacheInvalidation } from '../../source-control/git-read-cache-invalidation'
 import { finishGitCryptWorktreeCheckout, planGitCryptWorktreeAdd } from './worktree-git-crypt-keys'
-import { invalidateWslLinkedWorktreeGitRouting } from '../../command-runner/wsl-linked-worktree-git-routing'
+import { invalidateWslLinkedWorktreeGitRouting } from '../../command-runner/host-routing/wsl-linked-worktree-git-routing'
 import {
+  fastForwardCheckedOutLocalBaseAfterCreate,
   getLocalBaseRefUpdateSuggestionForWorktreeCreate,
-  parseRemoteTrackingLocalBaseRef,
   refreshLocalBaseRefForWorktreeCreate
 } from './worktree-base-refresh'
+import { parseRemoteTrackingLocalBaseRef } from './remote-tracking-local-base-ref'
 import { resolveWorktreeBaseCommitOid } from './worktree-base-ref-probe'
 import type {
   AddWorktreeOptions,
@@ -36,6 +35,8 @@ export type WorktreeAddBaseContext = Pick<AddWorktreeResult, 'localBaseRefUpdate
   effectiveBaseOid?: string
   /** Never rejects; refresh can overlap creation from the remote-tracking commit. */
   pendingLocalBaseRefRefresh?: Promise<LocalBaseRefRefreshResult | undefined>
+  /** Call once the create succeeded; updates a checked-out base in the background. */
+  updateCheckedOutLocalBase?: () => void
 }
 
 export async function resolveWorktreeAddBaseContext(
@@ -84,7 +85,13 @@ export async function resolveWorktreeAddBaseContext(
     ...(!refreshLocalBaseRef && !options.suggestLocalBaseRefUpdate && effectiveBaseOid
       ? { effectiveBaseOid }
       : {}),
-    ...(pendingLocalBaseRefRefresh ? { pendingLocalBaseRefRefresh } : {}),
+    ...(pendingLocalBaseRefRefresh
+      ? {
+          pendingLocalBaseRefRefresh,
+          updateCheckedOutLocalBase: () =>
+            fastForwardCheckedOutLocalBaseAfterCreate(repoPath, baseBranch, effectiveBase, options)
+        }
+      : {}),
     ...(localBaseRefUpdateSuggestion ? { localBaseRefUpdateSuggestion } : {})
   }
 }
@@ -97,16 +104,16 @@ export async function persistWorktreeCreationBase(
 ): Promise<void> {
   const configKey = `branch.${branch}.base`
   try {
-    await gitExecFileAsync(['config', '--local', '--replace-all', configKey, effectiveBase], {
-      ...gitExecOptions(worktreePath, options)
-    })
+    await gitConfigWrite(
+      ['config', '--local', '--replace-all', configKey, effectiveBase],
+      worktreePath,
+      options
+    )
   } catch (error) {
     console.warn(`addWorktree: failed to set ${configKey} for ${worktreePath}`, error)
     try {
       // Clear stale lineage if replacing reused branch metadata fails.
-      await gitExecFileAsync(['config', '--local', '--unset-all', configKey], {
-        ...gitExecOptions(worktreePath, options)
-      })
+      await gitConfigWrite(['config', '--local', '--unset-all', configKey], worktreePath, options)
     } catch (unsetError) {
       console.warn(
         `addWorktree: failed to unset stale ${configKey} for ${worktreePath}`,
@@ -136,25 +143,15 @@ export async function configurePushAutoSetupRemote(
       }
     }
     if (!alreadySet) {
-      await gitExecFileAsync(['config', '--local', 'push.autoSetupRemote', 'true'], {
-        ...gitExecOptions(worktreePath, options)
-      })
+      await gitConfigWrite(
+        ['config', '--local', 'push.autoSetupRemote', 'true'],
+        worktreePath,
+        options
+      )
     }
   } catch (error) {
     console.warn(`addWorktree: failed to set push.autoSetupRemote for ${worktreePath}`, error)
   }
-}
-
-export async function unsetWorktreeCreationBase(
-  worktreePath: string,
-  branch: string,
-  options: GitWorktreeExecOptions = {}
-): Promise<void> {
-  try {
-    await gitExecFileAsync(['config', '--local', '--unset-all', `branch.${branch}.base`], {
-      ...gitExecOptions(worktreePath, options)
-    })
-  } catch {}
 }
 
 /** Track a same-name remote base; other newly created branches stay untracked. */
@@ -178,9 +175,11 @@ export async function trackSameNameRemoteBase(
   }
   try {
     // Git 1.8+ resolves slash-containing remote names via fetch refspecs without another probe.
-    await gitExecFileAsync(['branch', '--set-upstream-to', effectiveBase, branch], {
-      ...gitExecOptions(worktreePath, options)
-    })
+    await gitConfigWrite(
+      ['branch', '--set-upstream-to', effectiveBase, branch],
+      worktreePath,
+      options
+    )
     return true
   } catch (error) {
     console.warn(`addWorktree: failed to track ${effectiveBase} for ${branch}`, error)
@@ -188,8 +187,19 @@ export async function trackSameNameRemoteBase(
   }
 }
 
+type AddWorktreeOutcome = { result: AddWorktreeResult; updateCheckedOutLocalBase?: () => void }
+
 /** Create a worktree; new branches record base lineage and may enable repo-wide push.autoSetupRemote. */
 export async function addWorktree(
+  ...args: Parameters<typeof addWorktreeDeferringLocalBaseUpdate>
+): Promise<AddWorktreeResult> {
+  const { result, updateCheckedOutLocalBase } = await addWorktreeDeferringLocalBaseUpdate(...args)
+  updateCheckedOutLocalBase?.()
+  return result
+}
+
+/** For callers with checkout work left: they start the checked-out base update once it is done. */
+export async function addWorktreeDeferringLocalBaseUpdate(
   repoPath: string,
   worktreePath: string,
   branch: string,
@@ -197,7 +207,7 @@ export async function addWorktree(
   refreshLocalBaseRef = false,
   noCheckout = false,
   options: AddWorktreeOptions = {}
-): Promise<AddWorktreeResult> {
+): Promise<AddWorktreeOutcome> {
   try {
     return await withRepoRefMaintenancePaused('worktree-add', () =>
       runWithGitReadCacheInvalidation(() =>
@@ -225,11 +235,10 @@ async function performAddWorktree(
   refreshLocalBaseRef = false,
   noCheckout = false,
   options: AddWorktreeOptions = {}
-): Promise<AddWorktreeResult> {
+): Promise<AddWorktreeOutcome> {
   // Wait for background removal ownership to end before reusing its path or branch.
   assertNoPendingWorktreeRemovalConflict(repoPath, { worktreePath, branch })
-  let pendingLocalBaseRefRefresh: Promise<LocalBaseRefRefreshResult | undefined> | undefined
-  let localBaseRefUpdateSuggestion: LocalBaseRefUpdateSuggestion | undefined
+  let baseContext: WorktreeAddBaseContext | undefined
   const args = [...windowsLongPathGitArgs(repoPath), 'worktree', 'add']
   let effectiveBase: string | undefined
   if (options.trackRemoteBranch && !baseBranch) {
@@ -238,17 +247,14 @@ async function performAddWorktree(
   // Overlaps base resolution; never rejects.
   const checkoutWorkersArgs = noCheckout ? [] : checkoutWorkersGitArgs(repoPath, options)
   // Why (fork): git-crypt repos defer checkout until the worktree has the keys (see fork notes).
-  const gitCrypt = await planGitCryptWorktreeAdd(repoPath, noCheckout)
-  if (noCheckout || gitCrypt.deferCheckout) {
-    args.push('--no-checkout')
-  }
+  const gitCrypt = await planGitCryptWorktreeAdd(repoPath, noCheckout, args, options)
   if (options.checkoutExistingBranch) {
     args.push(worktreePath, branch)
   } else {
     // Avoid inheriting the base's upstream; same-name remote bases are tracked explicitly afterward.
     args.push('--no-track', '-b', branch, worktreePath)
     if (baseBranch) {
-      const baseContext = await resolveWorktreeAddBaseContext(
+      baseContext = await resolveWorktreeAddBaseContext(
         repoPath,
         baseBranch,
         refreshLocalBaseRef,
@@ -261,8 +267,6 @@ async function performAddWorktree(
           'Reuse branch requires a remote-tracking ref when the local branch is missing.'
         )
       }
-      pendingLocalBaseRefRefresh = baseContext.pendingLocalBaseRefRefresh
-      localBaseRefUpdateSuggestion = baseContext.localBaseRefUpdateSuggestion
       args.push(effectiveBase)
     }
   }
@@ -274,13 +278,14 @@ async function performAddWorktree(
   try {
     await gitExecFileAsync([...(await checkoutWorkersArgs), ...args], {
       ...gitExecOptions(repoPath, options),
+      ...(!noCheckout && !gitCrypt.deferCheckout ? { admissionClass: 'checkout' as const } : {}),
       // Resolve per call so later environment overrides take effect.
       timeout: resolveWorktreeAddTimeoutMs(),
       ...(checkoutProgress ? { onStderr: checkoutProgress.read } : {})
     })
   } catch (error) {
     // Settle the refresh before leaving the caller's maintenance pause on failure.
-    await pendingLocalBaseRefRefresh
+    await baseContext?.pendingLocalBaseRefRefresh
     if (error instanceof GitCommandTimeoutError) {
       error.message = worktreeAddTimeoutMessage(error.timeoutMs)
     }
@@ -291,16 +296,10 @@ async function performAddWorktree(
     invalidateWslLinkedWorktreeGitRouting(worktreePath)
   }
 
-  await finishGitCryptWorktreeCheckout(gitCrypt, {
-    repoPath,
-    worktreePath,
-    branch,
-    checkoutWorkersArgs: await checkoutWorkersArgs,
-    createdBranch: !options.checkoutExistingBranch
-  })
+  await finishGitCryptWorktreeCheckout(gitCrypt, worktreePath, branch, await checkoutWorkersArgs)
 
   if (options.checkoutExistingBranch) {
-    return {}
+    return { result: {} }
   }
 
   let upstreamWarning: string | undefined
@@ -320,10 +319,14 @@ async function performAddWorktree(
 
   // Git >= 2.37 can set an upstream on first push; --local intentionally writes shared repo config.
   await configurePushAutoSetupRemote(worktreePath, options)
-  const localBaseRefRefresh = await pendingLocalBaseRefRefresh
+  const localBaseRefRefresh = await baseContext?.pendingLocalBaseRefRefresh
+  const localBaseRefUpdateSuggestion = baseContext?.localBaseRefUpdateSuggestion
   return {
-    ...(localBaseRefRefresh ? { localBaseRefRefresh } : {}),
-    ...(upstreamWarning ? { upstreamWarning } : {}),
-    ...(localBaseRefUpdateSuggestion ? { localBaseRefUpdateSuggestion } : {})
+    result: {
+      ...(localBaseRefRefresh ? { localBaseRefRefresh } : {}),
+      ...(upstreamWarning ? { upstreamWarning } : {}),
+      ...(localBaseRefUpdateSuggestion ? { localBaseRefUpdateSuggestion } : {})
+    },
+    updateCheckedOutLocalBase: baseContext?.updateCheckedOutLocalBase
   }
 }

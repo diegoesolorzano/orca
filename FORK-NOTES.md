@@ -188,7 +188,7 @@ que **Cmd+Q siempre pida confirmación**, con **cancelación segura**.
     `before-quit` es el latch y logging inocuo (`isQuittingForUpdate`).
 - Archivos: `use-terminal-editor-close-foundation.ts` (`proceedToNativeWindowClose` abre el
   diálogo con kind `'quit'` aunque no haya nada corriendo), `TerminalWorkspaceDialogs.tsx`
-  (textos "Quit Orca?"), `src/main/startup/main-process-quit.ts` (teardown en `will-quit`).
+  (textos "Quit Orca?"), `src/main/startup/quit/main-process-quit.ts` (teardown en `will-quit`).
   Desde el merge 2026-11-11 el fork ya NO tiene `abortWindowClose` ni `window:quit-aborted`:
   usa el `cancelWindowClose` de upstream.
 - Desde 1.4.176 el fork ADOPTA `confirmNativeWindowClose` de upstream (dispara un
@@ -393,6 +393,44 @@ corepack pnpm run build:desktop \
 ./scripts/fork-sync-provider-hooks.sh   # re-sincroniza hooks de kimi/minimax/zai
 ```
 
+### Merge 2026-11-11 → 2026-12-04 (7350 commits): 21 conflictos
+
+Trae **Orca Bots** (`feat(bots)`, decenas de PRs) y otra reorganización masiva de carpetas.
+Reubicaciones y decisiones:
+- **Cmd+Q:** el quit vive en `src/main/startup/quit/main-process-quit.ts`. Upstream juntó el
+  desmontaje en `fenceDesktopCore()` (`core-desktop/desktop-core-quit-fence.ts`) y lo llama en
+  `before-quit`; el fork lo llama en `will-quit` justo después de `quitTeardownStartGate.tryStart`,
+  y `before-quit` solo marca `isQuitting`. Upstream podó `main-process-quit-update-veto.test.ts`.
+  `confirmNativeWindowClose` ahora espera `prepareWindowCloseCheckpoint()`; el test del fork
+  (`terminal/workspace-files/*.window-close.test.tsx`) lo mockea.
+- **Updater:** `autoInstallOnAppQuit` quedó en `false` fijo y la intención pasó a
+  `this.implicitInstallOnQuit`; el guard del fork va ahí (`updater-setup.ts`). Los IPC
+  `updater:download`/`quitAndInstall` están en `updater/lifecycle/updater-ipc-handlers.ts`.
+  La sección About usa un modelo (`update-status-row-model.ts`); el fork lo filtra con
+  `settings/updates/fork-update-status-row-policy.ts` (`applyForkUpdatePolicy`: ninguna acción
+  de descarga/instalación, solo Check) y muestra una nota `fork.settings.update.available`.
+  `UpdateCard.tsx` está en `maintenance/update-card/`.
+- **Activity:** el store está en `activity/threads/use-agent-pane-thread-store-data.ts` (selector
+  `selectAllAgentPaneThreadStoreData` + gate `sameActivityProjectionStoreInputs`, ambos con
+  `paneForegroundAgentByPaneKey`) y el builder en `activity/events/`. La regla del wrapper está en
+  `events/activity-fork-wrapper-agent-type.ts` y se aplica en `activity-live-pane-builder.ts`.
+  Límite conocido: el caché del builder reconstruye un pane cuando cambia su estado, no cuando
+  cambia solo el agente en primer plano.
+- **Redraw (Mod+Alt+L):** ahora reutiliza `manager.resetWebglTextureAtlases()` de upstream
+  (limpia el atlas y repinta los panes del tab). Se eliminaron `redrawActivePane`,
+  `redrawPaneById` y `redrawPane`, y con ellos la deuda de `max-lines` de `pane-manager.ts`.
+  La definición del atajo se agrega en `keybindings/definitions.ts`, no en `definitions-core-3.ts`.
+- **git-crypt:** `planGitCryptWorktreeAdd(repoPath, noCheckout, args, options)` agrega
+  `--no-checkout` a los args (así `worktree-add.ts` queda bajo 300 líneas) y
+  `finishGitCryptWorktreeCheckout(plan, worktreePath, branch, checkoutWorkersArgs)`. Upstream
+  agregó `admissionClass: 'checkout'`; en repos git-crypt va en el checkout diferido, no en el
+  `worktree add --no-checkout`.
+- **Otras rutas:** `time-tracker` se cablea en `startup/main-window/main-window-core-services.ts`;
+  `AGENT_KIND_VALUES` en `shared/telemetry/schemas/telemetry-property-schemas.ts`.
+- **Test de upstream dependiente del entorno:** `worktree-preparation-checkout-identity.test.ts`
+  falla con el `TMPDIR` por defecto de macOS (`/var/folders`, symlink a `/private/var`) y pasa
+  con otro `TMPDIR`. No lo toca el fork.
+
 ### Merge 2026-10-19 → 2026-11-11 (5688 commits): 30 conflictos
 
 Upstream reorganizó carpetas a gran escala (agent-launch, agent-status, git, updater,
@@ -539,13 +577,6 @@ ahora (para el próximo merge):
 
 **Tooling:** upstream fijó `pnpm@12.0.0` (`packageManager`), TypeScript 7.0.2 y vitest 4.1.11.
 Instalar con `corepack pnpm install` (el launcher local de pnpm no puede auto-switchear a v12).
-
-**Deuda de lint conocida (NO es un disable):** `src/renderer/src/lib/pane-manager/pane-manager.ts`
-excede `max-lines` (307/300). Upstream lo creció justo al límite (300 sin el fork); el método
-`redrawActivePane` del fork (atajo redraw, necesita el `Map` privado `panes`, no puede ser un
-standalone) lo pasa. No se agregó disable (prohibido). Se difiere hasta que upstream extraiga
-parte del archivo o el fork encuentre un accessor público. El commit del merge usa `--no-verify`
-(el lint-staged de ~23k archivos del merge muere igual).
 
 ### Qué esperar en un merge grande (referencia: 1.4.122 → 1.4.176, 2170 commits)
 

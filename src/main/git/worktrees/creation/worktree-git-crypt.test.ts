@@ -28,7 +28,7 @@ vi.mock('../../command-runner/wsl-path-translation', async (importOriginal) => (
   translateWslOutputPaths: translateWslOutputPathsMock
 }))
 // Keep the ordered runner queue; checkout.workers has its own real-git coverage upstream.
-vi.mock('../../command-runner/checkout-workers-git-args', () => ({
+vi.mock('./checkout-workers-git-args', () => ({
   checkoutWorkersGitArgs: async () => []
 }))
 
@@ -122,7 +122,10 @@ describe('addWorktree on git-crypt repos', () => {
       recursive: true,
       force: false
     })
-    expect(gitExecFileAsyncMock.mock.calls[2]).toEqual([['checkout', BRANCH], { cwd: WORKTREE }])
+    expect(gitExecFileAsyncMock.mock.calls[2]).toEqual([
+      ['checkout', BRANCH],
+      { cwd: WORKTREE, admissionClass: 'checkout' }
+    ])
   })
 
   it('probes the bare-repo layout when <repo>/.git has no git-crypt dir', async () => {
@@ -179,7 +182,7 @@ describe('addWorktree on git-crypt repos', () => {
 
     expect(gitExecFileAsyncMock.mock.calls).toEqual([
       [['worktree', 'add', '--no-checkout', WORKTREE, BRANCH], { cwd: REPO, timeout: 180_000 }],
-      [['checkout', BRANCH], { cwd: WORKTREE }]
+      [['checkout', BRANCH], { cwd: WORKTREE, admissionClass: 'checkout' }]
     ])
     expect(cpMock).toHaveBeenCalledWith(REPO_GIT_CRYPT, join(WORKTREE_GIT_DIR, 'git-crypt'), {
       recursive: true,

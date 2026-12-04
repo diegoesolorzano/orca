@@ -1,4 +1,4 @@
-import { FLOATING_TERMINAL_WORKTREE_ID } from '../../../../../shared/constants'
+import { FLOATING_TERMINAL_WORKTREE_ID } from '../../../../../shared/workspace/identity/floating-workspace-id'
 import type { TerminalTab } from '../../../../../shared/workspace-layout/terminal-tab-types'
 import type { AppState } from '../../types'
 
@@ -51,31 +51,39 @@ export function selectFloatingVisibleTabCount(state: FloatingVisibleTabCountStat
     return cached.count
   }
 
-  const terminalIds = new Set<string>()
-  for (const tab of terminalTabs) {
-    terminalIds.add(tab.id)
-  }
-  const browserIds = new Set<string>()
-  for (const tab of browserTabs) {
-    browserIds.add(tab.id)
-  }
-  const editorIds = new Set<string>()
-  for (const file of state.openFiles) {
-    if (file.worktreeId === FLOATING_TERMINAL_WORKTREE_ID) {
-      editorIds.add(file.id)
-    }
-  }
-
+  let terminalIds: Set<string> | null = null
+  let browserIds: Set<string> | null = null
+  let editorIds: Set<string> | null = null
   let count = 0
   for (const tab of unifiedTabs) {
     if (tab.contentType === 'terminal') {
+      if (!terminalIds) {
+        terminalIds = new Set<string>()
+        for (const entry of terminalTabs) {
+          terminalIds.add(entry.id)
+        }
+      }
       count += terminalIds.has(tab.entityId) ? 1 : 0
     } else if (tab.contentType === 'browser') {
+      if (!browserIds) {
+        browserIds = new Set<string>()
+        for (const entry of browserTabs) {
+          browserIds.add(entry.id)
+        }
+      }
       count += browserIds.has(tab.entityId) ? 1 : 0
     } else if (tab.contentType === 'simulator' || tab.contentType === 'agent-session') {
       // Simulator/structured-chat tabs have no backing records; unified tabs are the visible floating items.
       count += 1
     } else {
+      if (!editorIds) {
+        editorIds = new Set<string>()
+        for (const file of state.openFiles) {
+          if (file.worktreeId === FLOATING_TERMINAL_WORKTREE_ID) {
+            editorIds.add(file.id)
+          }
+        }
+      }
       count += editorIds.has(tab.entityId) ? 1 : 0
     }
   }
@@ -88,10 +96,6 @@ export function selectFloatingVisibleTabCount(state: FloatingVisibleTabCountStat
     count
   }
   return count
-}
-
-export function resetFloatingVisibleTabCountSelectorCacheForTest(): void {
-  floatingVisibleTabCountCache = null
 }
 
 export function selectEmptyFloatingWorkspacePanelVisible(

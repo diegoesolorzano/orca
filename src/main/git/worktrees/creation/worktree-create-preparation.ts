@@ -1,8 +1,8 @@
 import { runStandalonePreparation } from './worktree-preparation-standalone'
 import { performPreparedWorktreeFinalization } from './worktree-preparation-finalization-work'
-import { windowsLongPathGitArgs } from '../../../../shared/windows-long-path-git-args'
-import { checkoutWorkersGitArgs } from '../../command-runner/checkout-workers-git-args'
-import { resolveWorktreeAddBaseRef } from '../../../../shared/worktree/base-ref'
+import { windowsLongPathGitArgs } from '../../../../shared/git/compatibility/windows-long-path-git-args'
+import { checkoutWorkersGitArgs } from './checkout-workers-git-args'
+import { resolveWorktreeAddBaseRef } from '../../../../shared/worktree/base-refs/base-ref'
 import type {
   AddWorktreeOptions,
   AddWorktreeResult,
@@ -13,7 +13,10 @@ import {
   resolveWorktreeAddTimeoutMs,
   WORKTREE_REMOVAL_REGISTRATION_TIMEOUT_MS
 } from '../worktree-operation-options'
-import { bumpWorktreeScanGeneration as notifyPreparedWorktreeMutation } from '../catalog/worktree-scan-cache'
+import {
+  bumpPreparationWorktreeScanGeneration,
+  bumpWorktreeScanGeneration
+} from '../catalog/worktree-scan-cache'
 import {
   gitCleanupOptions,
   removeFailedFinalization,
@@ -98,13 +101,18 @@ export async function prepareWorktreeCreateCheckout(
             '--hard',
             materializationBase
           ],
-          { ...gitExecOptions(worktreePath, options), timeout: resolveWorktreeAddTimeoutMs() }
+          {
+            ...gitExecOptions(worktreePath, options),
+            admissionClass: 'checkout',
+            timeout: resolveWorktreeAddTimeoutMs()
+          }
         )
         await verifyWorktreePreparationLockAtPath(lockPath, lockReason, options.signal)
       })
     )
   } finally {
-    notifyPreparedWorktreeMutation(repoPath)
+    // Hidden `.orca-preparing/` checkouts are filtered from visible catalogs; only fence raw scans.
+    bumpPreparationWorktreeScanGeneration(repoPath)
   }
 }
 
@@ -125,7 +133,8 @@ export async function unlockPreparedWorktree(
       await unlockWorktreePreparation(worktreePath, expectedLockReason, cleanupGitOptions)
     })
   } finally {
-    notifyPreparedWorktreeMutation(repoPath)
+    // Unlocking a branch-attached checkout exposes it in visible catalogs.
+    bumpWorktreeScanGeneration(repoPath)
   }
 }
 

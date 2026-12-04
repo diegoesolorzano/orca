@@ -3,9 +3,9 @@ import {
   createLocalNestedRepoScanFilesystem,
   scanNestedRepos
 } from '../project-groups/nested-repo-discovery'
-import { toWindowsWslPath } from '../../shared/wsl-paths'
+import { toWindowsWslPath } from '../../shared/file-access/wsl-paths'
 import { parseWslPath } from '../wsl/filesystem/unc-path-access'
-import { gitExecFileAsync } from './runner'
+import { gitExecFileAsync } from './command-runner/git-exec-file'
 
 export const NESTED_REPO_DISPLAY_CAP = 10
 

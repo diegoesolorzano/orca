@@ -1,7 +1,7 @@
-import type { ClaimedAgentPtyOwnerRegistry } from '../../../shared/claimed-agent-pty-owner'
+import type { ClaimedAgentPtyOwnerRegistry } from '../../../shared/agent-session/lifecycle/leases/claimed-agent-pty-owner'
 import type { Session } from '../sessions/session'
 import type { SessionInfo } from '../protocol/daemon-session-info'
-import type { WslGuestRoot } from '../../../shared/wsl-guest-root-marker'
+import type { WslGuestRoot } from '../../../shared/shell/wsl/wsl-guest-root-marker'
 
 // Why a side table: only the listing reads it, and Session is at its max-lines cap.
 const spawnPaneKeys = new WeakMap<Session, string>()
@@ -11,6 +11,10 @@ export function recordSessionSpawnPaneKey(session: Session, paneKey: string | un
   if (paneKey) {
     spawnPaneKeys.set(session, paneKey)
   }
+}
+
+export function getSessionSpawnPaneKey(session: Session): string | null {
+  return spawnPaneKeys.get(session) ?? null
 }
 
 const wslGuestRoots = new WeakMap<Session, WslGuestRoot>()
@@ -33,6 +37,7 @@ export function listLiveTerminalHostSessions(
     const paneKey = spawnPaneKeys.get(session)
     const wslGuestRoot = wslGuestRoots.get(session)
     const foregroundProcess = session.getForegroundProcess({ cachedOnly: true })
+    const diagnostics = session.getEmulatorDiagnostics()
     result.push({
       sessionId: session.sessionId,
       ...(foregroundProcess ? { foregroundProcess } : {}),
@@ -50,6 +55,14 @@ export function listLiveTerminalHostSessions(
       cols: size?.cols ?? 0,
       rows: size?.rows ?? 0,
       createdAt: 0,
+      ...(diagnostics.emulatorState !== 'disposed'
+        ? {
+            emulatorState: diagnostics.emulatorState,
+            ...(diagnostics.suspendedBytes > 0
+              ? { suspendedBytes: diagnostics.suspendedBytes }
+              : {})
+          }
+        : {}),
       agentSessionOwners: agentSessionOwners.listForPty(session.sessionId)
     })
   }

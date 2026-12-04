@@ -2,13 +2,13 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NestedRepoScanResult } from '../../shared/project-group-types'
+import type { NestedRepoScanResult } from '../../shared/project/groups/project-group-types'
 
 const { gitExecFileAsyncMock } = vi.hoisted(() => ({
   gitExecFileAsyncMock: vi.fn()
 }))
 
-vi.mock('./runner', () => ({
+vi.mock('./command-runner/git-exec-file', () => ({
   gitExecFileAsync: gitExecFileAsyncMock
 }))
 
@@ -20,7 +20,7 @@ const { parseWslPathMock, toWindowsWslPathMock } = vi.hoisted(() => ({
 }))
 
 vi.mock('../wsl/filesystem/unc-path-access', () => ({ parseWslPath: parseWslPathMock }))
-vi.mock('../../shared/wsl-paths', async (importOriginal) => ({
+vi.mock('../../shared/file-access/wsl-paths', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   toWindowsWslPath: toWindowsWslPathMock
 }))

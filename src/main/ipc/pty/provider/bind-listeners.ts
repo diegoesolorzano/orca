@@ -12,10 +12,12 @@ import {
 } from './listener-lifecycle'
 import { localProvider } from './registry'
 import { clearProviderPtyState } from './state-cleanup'
-import { ORCA_LAYOUT_OWNER_IS_MAIN } from '../../../../shared/layout-owner-switch'
+import { ORCA_LAYOUT_OWNER_IS_MAIN } from '../../../../shared/workspace-layout/layout-owner-switch'
 import { providerSnapshotRequiredPtys, visibleRendererPtys } from '../delivery/visibility-state'
 import { markPtyEscapeBoundaryUnknown } from '../delivery/pty-escape-boundary'
 import { discardPendingPtyDataAcrossGap } from '../delivery/accept'
+import { invalidateHiddenRendererPtyTail } from '../delivery/hidden-transition'
+import { releaseWithheldHiddenDropMarker } from '../delivery/pty-hidden-delivery-gate'
 import type { PtyIpcSession } from '../session'
 import { publishPtyEndpointLoss } from '../../../runtime/terminal/pty-endpoint-loss-signal'
 
@@ -60,6 +62,7 @@ export function bindProviderListeners(session: PtyIpcSession): void {
         // The kept tail may start inside an escape whose head the provider dropped.
         markPtyEscapeBoundaryUnknown(payload.id)
         discardPendingPtyDataAcrossGap(session, payload.id)
+        releaseWithheldHiddenDropMarker(payload.id)
         session.runtime?.notePtyDataGap(payload.id, payload.sequenceChars ?? payload.droppedChars)
         session.sendModelRestoreNeededMarker(
           payload.id,
@@ -105,9 +108,13 @@ export function bindProviderListeners(session: PtyIpcSession): void {
           )
         : undefined
       try {
+        // Flush any withheld hidden-drop marker before teardown wipes drop memory so kept panes still restore final output.
+        if (!syntheticExit) {
+          invalidateHiddenRendererPtyTail(session, payload.id)
+        }
         if (!payload.runtimeFed) {
           const viewShown = ORCA_LAYOUT_OWNER_IS_MAIN && visibleRendererPtys.has(payload.id)
-          clearProviderPtyState(payload.id)
+          clearProviderPtyState(payload.id, { exitProven: true })
           ptyOwnership.delete(payload.id)
           if (syntheticExit) {
             session.runtime?.markPtyStopRequested(payload.id)

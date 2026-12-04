@@ -1,5 +1,5 @@
 import { defineOrchestrationMethod } from '../access/orchestration-method-access'
-import { ResetParams } from '../../../../../../shared/rpc-contract/orchestration-params'
+import { ResetParams } from '../../../../../../shared/rpc-contract/orchestration/orchestration-params'
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import { listLiveRemoteRunLinkEnvironments } from '../../../../orchestration/db/remote-owned/remote-run-links'
 
@@ -15,6 +15,7 @@ export const ORCHESTRATION_RESET_METHODS = [
       // those cards are deleted, and the reset never waits on that.
       const resetting = <T>(result: T): T => {
         runtime.withdrawStaleChatMail()
+        runtime.releaseUsageLimitStalls()
         return result
       }
       if (params.all) {

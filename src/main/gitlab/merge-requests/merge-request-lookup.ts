@@ -10,9 +10,9 @@ import {
   getRepoDefaultBranchName,
   shouldHideNonOpenReviewOnDefaultBranch
 } from '../../source-control/repo-default-branch'
-import { extractExecError } from '../../git/exec-error'
+import { extractExecError } from '../../git/command-runner/process-capture/exec-error'
 import { classifyGlabError } from '../requests/glab-error-classification'
-import type { MRInfo } from '../../../shared/gitlab-types'
+import type { MRInfo } from '../../../shared/gitlab/gitlab-types'
 import { derivePipelineStatus, mapMRInfo } from '../requests/gitlab-response-mapping'
 import { acquire, release } from '../requests/glab-request-admission'
 import { getGlabKnownHosts } from '../projects/gitlab-known-host-probe'
@@ -21,7 +21,7 @@ import {
   glabHostnameArgs,
   glabRepoExecOptions
 } from '../projects/gitlab-project-ref-resolution'
-import { glabExecFileAsync } from '../../git/command-runner/glab-exec-file'
+import { glabExecFileAsync } from '../../git/command-runner/hosted-cli/glab-exec-file'
 import type { ProjectRef } from '../projects/project-ref-parser'
 import { encodedProject } from '../projects/project-path-encoding'
 import {
@@ -81,6 +81,10 @@ export async function getMergeRequest(
       head_pipeline?: { status?: string } | null
       pipeline?: { status?: string } | null
     }
+    // glab serializes GitLab's null changes_count as ''.
+    if (data.changes_count === '') {
+      data.changes_count = null
+    }
     // Why: older GitLab instances expose `pipeline` instead of `head_pipeline`; try both.
     const pipelineStatus = derivePipelineStatus(data.head_pipeline ?? data.pipeline ?? null)
     return mapMRInfo(data, pipelineStatus)
@@ -130,10 +134,8 @@ export async function getMergeRequestForBranch(
         source_branch?: string
         diff_refs?: unknown
       } = JSON.parse(stdout)
-      return {
-        raw,
-        info: mapMRInfo(raw, derivePipelineStatus(raw.head_pipeline ?? raw.pipeline ?? null))
-      }
+      const pipelineStatus = derivePipelineStatus(raw.head_pipeline ?? raw.pipeline ?? null)
+      return { raw, info: { ...mapMRInfo(raw, pipelineStatus), projectRef } }
     }
     if (typeof linkedMRIid === 'number') {
       return (await fetchByIid(linkedMRIid)).info
@@ -226,6 +228,7 @@ export async function getMergeRequestForBranch(
                 iid: info.number,
                 headOid: currentHead,
                 revisionHeadSha: info.headSha,
+                baseRefName: info.baseRefName,
                 diffRefs: raw.diff_refs,
                 connectionId,
                 localGitOptions,

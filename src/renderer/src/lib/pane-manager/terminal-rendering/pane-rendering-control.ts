@@ -12,7 +12,6 @@ import {
   isPaneWebglContextLost,
   markComplexScriptOutput,
   clearWebglTextureAtlas,
-  redrawPane,
   resetWebglTextureAtlas
 } from './pane-webgl-renderer'
 import { presentPaneViewport } from './pane-viewport-present'
@@ -26,6 +25,7 @@ import {
   tryRetainHiddenPanesWebgl,
   type HiddenWebglRetentionOwner
 } from './terminal-webgl-hidden-retention'
+import { restoreDomRendererIfMissing } from './terminal-hidden-dom-renderer'
 
 export function setPaneGpuRenderingState(
   panes: Map<number, ManagedPaneInternal>,
@@ -60,13 +60,6 @@ export function markPaneComplexScriptOutput(
   }
 }
 
-export function redrawPaneById(panes: Map<number, ManagedPaneInternal>, paneId: number): void {
-  const pane = panes.get(paneId)
-  if (pane) {
-    redrawPane(pane)
-  }
-}
-
 export function suspendPaneRendering(
   panes: Iterable<ManagedPaneInternal>,
   retention?: {
@@ -79,6 +72,7 @@ export function suspendPaneRendering(
   for (const pane of suspended) {
     pane.webglAttachmentDeferred = true
     pane.terminal.blur()
+    pane.ligaturesAddon?.clearCache?.()
     // Live WebGL needs blink suspension; DOM blink stops on blur without rewriting xterm's stylesheet.
     if (pane.webglAddon) {
       suspendTerminalCursorBlink(pane.terminal)
@@ -117,6 +111,9 @@ export function resumePaneRendering(
       continue
     }
     reattachWebglIfNeeded(pane)
+    if (!pane.webglAddon) {
+      restoreDomRendererIfMissing(pane.terminal)
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import type { SshTarget } from '../../../shared/ssh-types'
+import type { SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
 import { getControlSocketPath, type SystemSshResolvedConfig } from './ssh-control-socket'
 
 export type SystemSshBuildArgsOptions = {
@@ -94,6 +94,8 @@ export function appendSshTargetDestinationArgs(
 
   if (!useConfigHost && target.identityFile) {
     args.push('-i', target.identityFile)
+  } else if (!useConfigHost && target.identityFileNone) {
+    args.push('-o', 'IdentityFile=none')
   }
 
   if (!useConfigHost && target.identityAgent) {

@@ -13,7 +13,7 @@ import type { ConnectionLogSink } from '../diagnostics/connection/connection-log
 import type { RpcResponse } from '../transport/rpc/rpc-wire-types'
 import { websocketPayloadToUint8 } from '../transport/encryption/websocket-payload-bytes'
 import { relayConnectWebSocketUrl } from '../transport/relay/mobile-relay-connect-url'
-import { WsInboundMessageQueue } from '../../../src/shared/ws-inbound-message-queue'
+import { WsInboundMessageQueue } from '../../../src/shared/network/websocket/ws-inbound-message-queue'
 
 import { RelayOuterError } from '../transport/encryption/mobile-relay-e2ee-link'
 
@@ -27,6 +27,7 @@ type PendingRequest = {
 
 export type PairingCandidateClient = {
   sendRequest(method: string, params?: unknown): Promise<RpcResponse>
+  getTranscriptHashB64?: () => string | null
   close(): void
 }
 
@@ -214,6 +215,7 @@ export function connectMobileRelayForPairing(args: {
         }
       })
     },
+    getTranscriptHashB64: () => channel.getTranscriptHashB64(),
     close: () => {
       intentionallyClosed = true
       fail(new Error('relay pairing client closed'))
