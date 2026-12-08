@@ -86,7 +86,7 @@ describe('addWorktree on git-crypt repos', () => {
       '-b',
       BRANCH,
       WORKTREE,
-      'refs/remotes/origin/main'
+      'abc123' // pinned to the probed base OID
     ])
     expect(cpMock).not.toHaveBeenCalled()
     expect(gitExecFileAsyncMock.mock.calls.map((call) => call[0])).not.toContainEqual([
@@ -114,7 +114,7 @@ describe('addWorktree on git-crypt repos', () => {
         '-b',
         BRANCH,
         WORKTREE,
-        'refs/remotes/origin/main'
+        'abc123' // pinned to the probed base OID
       ],
       { cwd: REPO, timeout: 180_000 }
     ])

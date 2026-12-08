@@ -5,14 +5,8 @@ import {
 } from '../../cli/orca-cli-command-name'
 import type { TuiAgentConfig, TuiAgentConfigSource } from './tui-agent-config-types'
 import { withForkClaudeWrappers } from './tui-agent-config-fork-wrappers'
-
-function resolveTuiAgentConfig(source: TuiAgentConfigSource): TuiAgentConfig {
-  return {
-    ...source,
-    launchCmd: source.launchCmd ?? source.detectCmd,
-    expectedProcess: source.expectedProcess ?? source.detectCmd
-  }
-}
+import { resolveTuiAgentConfig } from './tui-agent-config-resolution'
+import { MINIMAX_CODE_SUBCOMMANDS } from '../../agent-status/process/minimax-code-non-interactive-command'
 
 const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = withForkClaudeWrappers({
   claude: {
@@ -65,6 +59,8 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = withFork
   codex: {
     detectCmd: 'codex',
     promptInjectionMode: 'argv',
+    // Why: without it clap reads `- [ ] …`/`-zz` as flags, `exec`/`help` as subcommands, and a trailing `--image` takes the prompt.
+    argvPromptSeparator: '--',
     windowsInputRecordPasteNewline: 'alt-enter',
     preflightTrust: 'codex',
     draftPasteReadySignal: 'codex-composer-prompt',
@@ -128,6 +124,9 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = withFork
     // Mirror OpenCode’s cursor gate by parity; MiMo startup has not been separately validated.
     draftPasteReadySignal: 'render-cursor-after-bracketed-paste'
   },
+  // Why: the CLI sets process.title to minimax-code; `--` keeps multi-word prompts positional, but a bare subcommand name still dispatches.
+  // prettier-ignore
+  'minimax-code': { detectCmd: 'mcode', expectedProcess: 'minimax-code', promptInjectionMode: 'argv', argvPromptSeparator: '--', argvReservedPrompts: MINIMAX_CODE_SUBCOMMANDS },
   pi: {
     detectCmd: 'pi',
     promptInjectionMode: 'argv',
@@ -166,6 +165,7 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = withFork
     promptInjectionMode: 'flag-prompt-interactive',
     preflightTrust: 'qoder-cn'
   },
+  gemini: { detectCmd: 'gemini', promptInjectionMode: 'flag-prompt-interactive' },
   antigravity: {
     detectCmd: 'agy',
     promptInjectionMode: 'flag-prompt-interactive',
@@ -178,10 +178,7 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = withFork
     submitLineSettleMsPerLine: 45,
     suppressOscColorQueryReplies: true
   },
-  aider: {
-    detectCmd: 'aider',
-    promptInjectionMode: 'stdin-after-start'
-  },
+  aider: { detectCmd: 'aider', promptInjectionMode: 'stdin-after-start' },
   goose: {
     detectCmd: 'goose',
     promptInjectionMode: 'stdin-after-start'

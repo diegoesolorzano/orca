@@ -393,6 +393,19 @@ corepack pnpm run build:desktop \
 ./scripts/fork-sync-provider-hooks.sh   # re-sincroniza hooks de kimi/minimax/zai
 ```
 
+### Merge 2026-12-04 → 2026-12-07 (1191 commits): 5 conflictos
+
+- `worktree-add.ts`: upstream envolvió el `git worktree add` en `runWorktreeAddWithMissingRegistrationRecovery`
+  (`worktree-add-missing-registration.ts`). El fork le pasa `noCheckout: noCheckout || gitCrypt.deferCheckout`
+  para que la admisión `checkout` siga yendo al checkout diferido de git-crypt. Upstream ahora fija el worktree
+  al OID probado de la base: el test de git-crypt espera `abc123` en vez de `refs/remotes/origin/main`.
+- `main-process-quit.ts`: en `will-quit` conviven el `fenceDesktopCore` del fork y el nuevo
+  `shutdownGitCatFileBatchPool` de upstream.
+- `App.tsx`: upstream subió `useGlobalKeybindings`; queda solo `useTimeTrackerActivity` del fork.
+- `tui-agent-config.ts`: upstream agregó el agente `minimax-code` (clave distinta al wrapper `minimax` del fork;
+  conviven). Para seguir bajo max-lines, `resolveTuiAgentConfig` pasó a `tui-agent-config-resolution.ts`.
+- `worktree-remote.ts`: el warning de repos anidados del fork convive con el nuevo `staleBaseWarning`.
+
 ### Merge 2026-11-11 → 2026-12-04 (7350 commits): 21 conflictos
 
 Trae **Orca Bots** (`feat(bots)`, decenas de PRs) y otra reorganización masiva de carpetas.
