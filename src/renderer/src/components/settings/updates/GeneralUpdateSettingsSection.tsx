@@ -20,12 +20,17 @@ import { getBuiltInAppIconUrl } from '../appearance/app-icon-urls'
 import { UpdateStatusRow } from './UpdateStatusRow'
 import { getUpdateStatusRowModel } from './update-status-row-model'
 import { applyForkUpdatePolicy, showsForkUpdateNotice } from './fork-update-status-row-policy'
+import { matchesSettingsSearch } from '../search/settings-search'
+import { getGeneralUpdatesTitleSearchEntries } from '../general/general-search'
 
 export function GeneralUpdateSettingsSection({
   headerAction
 }: { headerAction?: React.ReactNode } = {}): React.JSX.Element {
   const t = useTranslate()
   const updateStatus = useAppStore((s) => s.updateStatus)
+  // Why: searching the card's name (or its old About name) means the whole card, not rows that also match.
+  const searchQuery = useAppStore((s) => s.settingsSearchQuery)
+  const showAllRows = matchesSettingsSearch(searchQuery, getGeneralUpdatesTitleSearchEntries())
   // Older hosts omit error versions; retain the target for accurate failure copy. Derived state,
   // not a ref, so the render stays pure.
   const [retainedVersion, setRetainedVersion] = useState<string | null>(null)
@@ -149,6 +154,7 @@ export function GeneralUpdateSettingsSection({
           'Check for app updates and install a newer Orca version.'
         )}
         keywords={['about', 'update', 'version', 'release notes', 'download']}
+        forceVisible={showAllRows}
       >
         <UpdateStatusRow
           model={model}
@@ -167,10 +173,12 @@ export function GeneralUpdateSettingsSection({
           </p>
         ) : null}
       </SearchableSetting>
-      {isWebClientLocation() ? null : <AutomaticUpdatesSetting appVersion={appVersion} />}
-      {showUpdateDelay ? <UpdateDelaySetting /> : null}
+      {isWebClientLocation() ? null : (
+        <AutomaticUpdatesSetting appVersion={appVersion} forceVisible={showAllRows} />
+      )}
+      {showUpdateDelay ? <UpdateDelaySetting forceVisible={showAllRows} /> : null}
       {channelSwitcherRevealed ? <ReleaseChannelSection /> : null}
-      <GeneralRemoteServerUpdates />
+      <GeneralRemoteServerUpdates forceVisible={showAllRows} />
     </SettingsGroup>
   )
 }

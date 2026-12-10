@@ -175,20 +175,14 @@ que **Cmd+Q siempre pida confirmación**, con **cancelación segura**.
 - Flujo: `app before-quit` → `window 'close'` (preventDefault) → IPC `window:close-requested`
   `{isQuitting}` → el renderer muestra el diálogo → `window:confirm-close` (cerrar) o
   `window:close-cancelled` (cancelar; canal de upstream desde 2026-11).
-- Cancelación segura: **todo** el teardown de servicios se movió de `before-quit` a
-  `will-quit`, que solo corre en una salida real. `before-quit` deja solo el latch
-  reversible `isQuitting=true`; el `window:close-cancelled` de upstream lo limpia vía
-  `onQuitAborted` (guardado por remitente, último ack y `isQuitting`).
-  Así cancelar un Cmd+Q deja Orca 100% funcional.
-  - **Invariante al mergear upstream:** si upstream agrega teardown nuevo a
-    `before-quit`, hay que MOVERLO a `will-quit`. Hoy son `rateLimits.stop()`,
-    `agentAwakeService`, `unsubscribeAgentAwakeStatusChanges`, y (desde 1.4.176)
-    `desktopRelayService.fenceAndCloseNow()` +
-    `runtimeRpc.setMobileRelayPairingProvider(null)`. Lo único que queda en
-    `before-quit` es el latch y logging inocuo (`isQuittingForUpdate`).
+- Cancelación segura: desde el merge 2026-12-10 la da **upstream** (#60508, #61253):
+  `fenceDesktopCore` en `before-quit` solo hace pasos reversibles y keep-awake/cloud se apagan
+  en `will-quit`. `main-process-quit.ts` es 100% upstream; el fork ya no lo parchea.
+  - **Al mergear upstream:** si vuelve a aparecer teardown irreversible en `before-quit`,
+    moverlo a `will-quit` (cancelar Cmd+Q debe dejar Orca 100% funcional).
 - Archivos: `use-terminal-editor-close-foundation.ts` (`proceedToNativeWindowClose` abre el
   diálogo con kind `'quit'` aunque no haya nada corriendo), `TerminalWorkspaceDialogs.tsx`
-  (textos "Quit Orca?"), `src/main/startup/quit/main-process-quit.ts` (teardown en `will-quit`).
+  (textos "Quit Orca?").
   Desde el merge 2026-11-11 el fork ya NO tiene `abortWindowClose` ni `window:quit-aborted`:
   usa el `cancelWindowClose` de upstream.
 - Desde 1.4.176 el fork ADOPTA `confirmNativeWindowClose` de upstream (dispara un
@@ -257,7 +251,7 @@ Remotes: `origin` = diegoesolorzano/orca · `upstream` = stablyai/orca
 
 ```bash
 pnpm install
-CSC_IDENTITY_AUTO_DISCOVERY=false pnpm run build:mac   # genera dist/mac-arm64/Orca.app
+# build: ver la receta arm64 en "Flujo de actualizacion" (build:mac falla en Apple Silicon)
 ./scripts/fork-swap-app.sh                             # swap del .app en /Applications
 ```
 
@@ -368,13 +362,12 @@ corepack pnpm exec vitest run --config config/vitest.config.ts src/main/git/   #
 #
 # IMPORTANTE: electron-builder SOLO empaqueta; necesita `out/` ya construido. `build:mac` corre
 # build:desktop + helpers macOS ANTES del electron-builder, así que hay que correr esa cadena
-# (todo build:mac MENOS el build-mac-local.mjs final, hoy en config/scripts/desktop-distribution/macos/) y luego el electron-builder arm64:
+# (todo build:mac MENOS el build-mac-local.mjs final, hoy en config/scripts/desktop-distribution/macos/) y luego el electron-builder arm64.
+# `build:native` incluye helpers macOS, menu bar y los sidecars Rust (requiere Rust reciente; ver merge 2026-12-10):
 ID=$(node -e "import('./config/scripts/desktop-distribution/macos/build-mac-local.mjs').then(m=>{const i=m.getLocalBuildIdentity();console.log(i.commit+'|'+i.version)})")
 COMMIT=${ID%%|*}; VERSION=${ID##*|}
 corepack pnpm run build:desktop \
-  && corepack pnpm run build:computer-macos \
-  && corepack pnpm run build:keyboard-layout-macos \
-  && corepack pnpm run build:notification-status-macos \
+  && corepack pnpm run build:native \
   && corepack pnpm run ensure:electron-runtime \
   && ORCA_BUILD_COMMIT=$COMMIT ORCA_LOCAL_BUILD_VERSION=$VERSION CSC_IDENTITY_AUTO_DISCOVERY=false \
      corepack pnpm exec electron-builder --config config/electron-builder.arm64-local.cjs --mac
@@ -392,6 +385,15 @@ corepack pnpm run build:desktop \
 ./scripts/fork-swap-app.sh              # en una terminal FUERA de Orca
 ./scripts/fork-sync-provider-hooks.sh   # re-sincroniza hooks de kimi/minimax/zai
 ```
+
+### Merge 2026-12-07 → 2026-12-10 (1040 commits): 2 conflictos
+
+- `main-process-quit.ts`: upstream resolvió la cancelación segura de Cmd+Q por su cuenta; se tomó su
+  versión completa y el fork dejó de parchear ese archivo (ver sección Cmd+Q).
+- `GeneralUpdateSettingsSection.tsx`: solo imports; conviven la política del fork y la búsqueda nueva de upstream.
+- Build: Rust de Homebrew 1.94 generaba proc-macros que macOS 27 no carga ("mis-aligned LINKEDIT
+  string pool") y upstream hizo obligatorio `orca-terminal-host`. Con Rust 1.100.1 + `cargo clean`
+  compilan ambos sidecars.
 
 ### Merge 2026-12-04 → 2026-12-07 (1191 commits): 5 conflictos
 

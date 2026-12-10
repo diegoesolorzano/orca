@@ -22,6 +22,10 @@ export type DecodedAntigravityStep = {
   bodyDigest: string
   fullText: string
   boundedText: string
+  /** Bounded unstripped raw text when stripping shrunk a >16 KiB user prompt, preserving pre-fix imported rows. */
+  rawBoundedText?: string
+  /** True when leading Orca context blocks were stripped from this user step. */
+  contextStripped?: true
   altFullText?: string
   observedAt?: number
 }
@@ -66,6 +70,8 @@ export type AntigravityJournalTurn = {
   startPosition: PositionedJournalItem
   endPosition: PositionedJournalItem
   turnItemIds: Set<string>
+  /** Sent during another message's turn and never replied to: agy may not have recorded it yet. */
+  unansweredSteer: boolean
 }
 
 function antigravityUserPromptsMatch(
@@ -89,6 +95,9 @@ function antigravityUserPromptsMatch(
   const candidates = [
     transcriptTurn.user.fullText,
     transcriptTurn.user.boundedText,
+    ...(transcriptTurn.user.rawBoundedText !== undefined
+      ? [transcriptTurn.user.rawBoundedText]
+      : []),
     ...(transcriptTurn.user.altFullText !== undefined ? [transcriptTurn.user.altFullText] : [])
   ]
   for (const candidate of candidates) {
@@ -153,6 +162,67 @@ export function findAntigravityReconcileMatchedPrefix(
     candidate--
   }
   return rewindTo
+}
+
+/**
+ * Confirms an at-rest rewind before tombstoning native turns: a real rewind diverges and stays
+ * diverged, whereas a single-turn matcher miss lines up again on later turns at the same index.
+ */
+export function antigravityRewindIsConfirmed(
+  journalTurns: readonly AntigravityJournalTurn[],
+  transcriptTurns: readonly AntigravityTranscriptTurn[],
+  matchedPrefix: number
+): boolean {
+  let hasNativeTail = false
+  for (let index = matchedPrefix; index < journalTurns.length; index++) {
+    if (!journalTurns[index]!.importedOnly) {
+      hasNativeTail = true
+      break
+    }
+  }
+  if (!hasNativeTail) {
+    return true
+  }
+  const commonLength = Math.min(journalTurns.length, transcriptTurns.length)
+  for (let index = matchedPrefix + 1; index < commonLength; index++) {
+    const journalTurn = journalTurns[index]!
+    const transcriptTurn = transcriptTurns[index]!
+    if (
+      journalTurn.userItemId !== null &&
+      (journalTurn.hasNonText && journalTurn.userTextEmpty
+        ? transcriptTurn.user !== null &&
+          journalTurn.hasAssistText &&
+          antigravityAssistantsMatch(journalTurn, transcriptTurn)
+        : antigravityUserPromptsMatch(journalTurn, transcriptTurn))
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/** Leaves out steers agy has not recorded, since their absence from the transcript is not a rewind. */
+export function withoutUnrecordedAntigravitySteers(
+  journalTurns: readonly AntigravityJournalTurn[],
+  transcriptTurns: readonly AntigravityTranscriptTurn[]
+): readonly AntigravityJournalTurn[] {
+  const rewound = (turns: readonly AntigravityJournalTurn[]): number =>
+    turns.length - findAntigravityReconcileMatchedPrefix(turns, transcriptTurns)
+  const steers = journalTurns.filter((turn) => turn.unansweredSteer)
+  let kept = journalTurns
+  let keptRewound = steers.length > 0 ? rewound(kept) : 0
+  for (const steer of steers) {
+    if (keptRewound === 0) {
+      return kept
+    }
+    const without = kept.filter((turn) => turn !== steer)
+    const withoutRewound = rewound(without)
+    if (withoutRewound < keptRewound) {
+      kept = without
+      keptRewound = withoutRewound
+    }
+  }
+  return kept
 }
 
 export function isContinuedOutsideDivider(body: AgentJournalItemBody): boolean {
