@@ -57,9 +57,9 @@ no lleva el aviso.
 Reconocimiento en Orca de "agentes" que en realidad son **Claude Code apuntando a
 otro backend** vía wrappers en `~/.local/bin`:
 
-- `kimi`    → `exec -a kimi claude`     (backend api.kimi.com)
-- `minimax` → `exec -a minimax claude`  (backend api.minimax.io, modelo MiniMax-M3)
-- `zai`     → `exec -a zai claude`      (backend api.z.ai, modelo GLM)
+- `kimi` → `exec -a kimi claude` (backend api.kimi.com)
+- `minimax` → `exec -a minimax claude` (backend api.minimax.io, modelo MiniMax-M3)
+- `zai` → `exec -a zai claude` (backend api.z.ai, modelo GLM)
 
 Clave: Orca reconoce el agente por el **nombre del proceso en foreground**
 (`getForegroundProcess` → `recognizeAgentProcess`). `exec -a <nombre>` fija `argv[0]`,
@@ -137,7 +137,7 @@ Tres ajustes en `src/renderer/src/components/activity/ActivityPrototypePage.tsx`
 2. **El selector Status/Project/Worktree/Agent persiste.** Era `useState('status')`
    puro → se reseteaba al desmontar/montar el panel. Ahora se guarda en `localStorage`
    (`orca.activity.groupBy`) vía `readPersistedActivityGroupBy`/`writePersistedActivityGroupBy`.
-3. **Renombrar la sesión desde la fila.** Doble clic en la línea del *task title* de
+3. **Renombrar la sesión desde la fila.** Doble clic en la línea del _task title_ de
    una fila (`ThreadRow`) abre un input inline; Enter confirma vía
    `setTabCustomTitle(tab.id, …, { recordInteraction: true })`, Escape cancela. Reusa
    el mismo `customTitle` que ya gana en `paneTitleForEntry` (y en el tab bar).
@@ -253,11 +253,11 @@ de las de VS Code (`sourceName: 'orca'`).
 
 ## Ramas
 
-| Rama | Proposito | Regla |
-|------|-----------|-------|
-| `fix/git-crypt-worktree-create` | Rama del PR upstream | NO tocar salvo feedback de maintainers; sin archivos personales |
-| `personal/build` | Build local (fix + estas notas + futuros parches propios) | Aqui se compila; aqui se integran updates de upstream |
-| `main` | Espejo de upstream/main | Solo fast-forward desde upstream |
+| Rama                            | Proposito                                                 | Regla                                                           |
+| ------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------- |
+| `fix/git-crypt-worktree-create` | Rama del PR upstream                                      | NO tocar salvo feedback de maintainers; sin archivos personales |
+| `personal/build`                | Build local (fix + estas notas + futuros parches propios) | Aqui se compila; aqui se integran updates de upstream           |
+| `main`                          | Espejo de upstream/main                                   | Solo fast-forward desde upstream                                |
 
 Remotes: `origin` = diegoesolorzano/orca · `upstream` = stablyai/orca
 
@@ -334,10 +334,10 @@ open -a Orca
   - Tests de upstream que asumen descarga (`updater.test.ts`,
     `updater.headless-serve-install.test.ts`, `UpdateCard.error-card.test.tsx`) están
     hechos fork-aware con `FORK_SELF_UPDATE_DISABLED`, no desactivados.
-  Historico: la neutralizacion previa era SOLO el texto `ForkUpdateNotice`; el
-  boton de Settings seguia descargando (de ahi el "1.4.64 is ready"). Si quedo
-  algo staged, limpiar `~/Library/Caches/com.stablyai.orca.ShipIt`.
-  Actualizar SIEMPRE via skill `orca-fork-update` (merge + rebuild).
+    Historico: la neutralizacion previa era SOLO el texto `ForkUpdateNotice`; el
+    boton de Settings seguia descargando (de ahi el "1.4.64 is ready"). Si quedo
+    algo staged, limpiar `~/Library/Caches/com.stablyai.orca.ShipIt`.
+    Actualizar SIEMPRE via skill `orca-fork-update` (merge + rebuild).
 - **Sin firma/notarizacion de Stably**: primera apertura puede requerir aprobacion en
   Ajustes → Privacidad y Seguridad (por eso el `xattr -dr com.apple.quarantine`).
 - **Version**: el build hereda la version del package.json upstream al momento del merge
@@ -378,10 +378,15 @@ corepack pnpm exec vitest run --config config/vitest.config.ts src/main/git/   #
 # IMPORTANTE: electron-builder SOLO empaqueta; necesita `out/` ya construido. `build:mac` corre
 # build:desktop + helpers macOS ANTES del electron-builder, así que hay que correr esa cadena
 # (todo build:mac MENOS el build-mac-local.mjs final, hoy en config/scripts/desktop-distribution/macos/) y luego el electron-builder arm64.
+# `mobile/` es un workspace pnpm aparte: build:desktop empaqueta su bundle web y falla con
+# "Could not resolve '@tiptap/core'" si no se instalaron sus dependencias (desde 2026-12).
+# Rust: upstream fija la version en `native/rust-toolchain.toml` (1.101 desde #81870, por `trim-paths`);
+# con Cargo anterior los sidecars fallan con "feature `trim-paths` is required". Mantener Homebrew rust >= ese pin.
 # `build:native` incluye helpers macOS, menu bar y los sidecars Rust (requiere Rust reciente; ver merge 2026-12-10):
 ID=$(node -e "import('./config/scripts/desktop-distribution/macos/build-mac-local.mjs').then(m=>{const i=m.getLocalBuildIdentity();console.log(i.commit+'|'+i.version)})")
 COMMIT=${ID%%|*}; VERSION=${ID##*|}
-corepack pnpm run build:desktop \
+corepack pnpm --dir mobile install --frozen-lockfile \
+  && corepack pnpm run build:desktop \
   && corepack pnpm run build:native \
   && corepack pnpm run ensure:electron-runtime \
   && ORCA_BUILD_COMMIT=$COMMIT ORCA_LOCAL_BUILD_VERSION=$VERSION CSC_IDENTITY_AUTO_DISCOVERY=false \
@@ -473,6 +478,7 @@ corepack pnpm run build:desktop \
 
 Trae **Orca Bots** (`feat(bots)`, decenas de PRs) y otra reorganización masiva de carpetas.
 Reubicaciones y decisiones:
+
 - **Cmd+Q:** el quit vive en `src/main/startup/quit/main-process-quit.ts`. Upstream juntó el
   desmontaje en `fenceDesktopCore()` (`core-desktop/desktop-core-quit-fence.ts`) y lo llama en
   `before-quit`; el fork lo llama en `will-quit` justo después de `quitTeardownStartGate.tryStart`,
@@ -511,6 +517,7 @@ Reubicaciones y decisiones:
 
 Upstream reorganizó carpetas a gran escala (agent-launch, agent-status, git, updater,
 pane-manager). Casi todos los conflictos fueron reubicaciones de archivos parcheados:
+
 - **Borrados por upstream (poda de tests):** se aceptó el borrado de los tests de upstream que
   el fork solo había hecho fork-aware. Los tests propios del fork se rescataron en archivos
   `*.redraw.test.ts` / `window-close.test.tsx` junto al código nuevo.
@@ -532,6 +539,7 @@ pane-manager). Casi todos los conflictos fueron reubicaciones de archivos parche
 ### Merge 2026-10-11 → 2026-10-19 (1470 commits): 3 conflictos
 
 La versión de upstream sigue en 1.4.214. Conflictos y reubicaciones:
+
 - **Updater:** el guard `FORK_SELF_UPDATE_DISABLED` lo movió git solo, siguiendo a upstream:
   `autoInstallOnAppQuit` está ahora en `src/main/updater/updater-setup.ts` y los IPC
   `updater:download`/`quitAndInstall` en `src/main/window/main-window-updater.ts`.
@@ -558,6 +566,7 @@ cargar el plugin stale de la "retired shared hooks dir" (#23500). También `@orc
 
 Solo **6 conflictos** (vs 29 el merge anterior); los parches del fork ya asientan limpio.
 Reubicaciones de este merge:
+
 - **Catálogo de agentes:** `agent-catalog.tsx` es barrel; las entradas se partieron en
   `agent-catalog-entries-primary.ts` y `-secondary.ts`. minimax/zai van en **secondary**
   (junto a kimi).
@@ -634,10 +643,12 @@ ahora (para el próximo merge):
   en el store (upstream convergió).
 
 **Features CONVERGIDAS (dropeadas sin pérdida):**
+
 - Persistencia del selector group-by del panel Actividad: upstream la guarda en el store
   (`agentsGroupBy`, sincronizado a disco). Se eliminó la persistencia localStorage del fork.
 
 **Features DIFERIDAS (NO están en este build — decisión pendiente del usuario):**
+
 - **Renombrar sesión desde la fila de Actividad** (doble clic → input inline). Upstream
   rediseñó `ThreadRow` a `activity-thread-row.tsx`; reaplicarlo son ~100 líneas de estado+input
   en un componente que upstream cambia seguido. Alternativa funcional: renombrar desde el tab
@@ -668,14 +679,14 @@ Instalar con `corepack pnpm install` (el launcher local de pnpm no puede auto-sw
   `Record<TuiAgent>` nuevos (`skills-cli-agent-keys.ts`) y los `switch` sin `default`
   sobre uniones que el fork extiende (`preview-terminal-key-handler.ts`).
 - **Tests que fallan tras el merge, clasificados:**
-  - *Mocks desactualizados* del fork (ej. upstream envolvió `addWorktree` en
+  - _Mocks desactualizados_ del fork (ej. upstream envolvió `addWorktree` en
     `runWithGitReadCacheInvalidation`, o agregó `timeout` a un exec) → actualizar el
     mock/aserción; es mantenimiento.
-  - *Tests de upstream que asumen conducta que el fork cambia a propósito* (descargar
+  - _Tests de upstream que asumen conducta que el fork cambia a propósito_ (descargar
     updates) → hacerlos fork-aware con `FORK_SELF_UPDATE_DISABLED`, NO borrarlos.
-  - *Guards de upstream que cazan un bug real del fork* → arreglar el código del fork
+  - _Guards de upstream que cazan un bug real del fork_ → arreglar el código del fork
     (así salió el crash de undici en `time-tracker/client.ts`).
-  - *Ambientales en macOS*: `config/scripts/check-root-directory-entries.test.mjs`
+  - _Ambientales en macOS_: `config/scripts/check-root-directory-entries.test.mjs`
     falla siempre en local — su script usa `declare -A`, que necesita bash 4+ y macOS
     trae 3.2. No es del fork; el CI de upstream corre Linux. Ignorable.
   - `src/main/runtime/orchestration-cli-subprocess.test.ts` usa `out/cli/index.js`; si
