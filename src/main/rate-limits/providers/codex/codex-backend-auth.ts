@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { readNodeFileWithinLimit } from '#shared/file-content/node-bounded-file-reader'
 import { readCodexJwtExpiryMs } from '../../../codex-accounts/credentials/codex-auth-identity'
 import { isCodexSubscriptionAuth } from '../../../codex-accounts/credentials/codex-account-identity'
 import {
@@ -10,6 +11,7 @@ import {
 import type { CodexRateLimitFetchOptions } from './codex-rate-limit-fetch-options'
 
 export const CODEX_BACKEND_TIMEOUT_MS = 10_000
+const MAX_CONFIG_BYTES = 256 * 1024
 
 // Match Codex's proactive refresh rules (codex/codex-rs/login/src/auth/manager.rs:245-246,3740-3758)
 // with a 1-minute launch margin so an unselected home's app-server probe never rotates its token.
@@ -20,9 +22,11 @@ const SCHEDULED_REFRESH_INTERVAL_MS = 8 * 24 * 60 * 60 * 1000 - LAUNCH_MARGIN_MS
 export type CodexBackendRequest = (url: string, init: RequestInit) => Promise<Response>
 
 type CodexAuthFile = {
+  OPENAI_API_KEY?: string | null
   last_refresh?: string | number | null
   tokens?: {
     access_token?: string
+    refresh_token?: string
     account_id?: string
   }
 }
@@ -71,6 +75,15 @@ export async function readCodexBackendFile(
     throw result.error
   }
   return result.content
+}
+
+export function readCodexConfigText(path: string, signal: AbortSignal): Promise<string> {
+  return readCodexBackendFile(path, signal, async (file) => {
+    const { buffer } = await readNodeFileWithinLimit(file, MAX_CONFIG_BYTES, {
+      regularFileOnly: true
+    })
+    return buffer.toString('utf8')
+  })
 }
 
 export function getCodexHomePath(codexHomePath?: string | null): string {
@@ -146,6 +159,28 @@ export async function isCodexAuthFreshForAppServer(
     return true
   } catch {
     return false
+  }
+}
+
+/** The login stored in a home's auth.json, ignoring rewrites of other fields; null for a keyring or unreadable login. */
+export async function readCodexStoredLogin(
+  codexHomePath: string | null | undefined,
+  outerSignal?: AbortSignal
+): Promise<string | null> {
+  const timeout = AbortSignal.timeout(5_000)
+  const signal = outerSignal ? AbortSignal.any([outerSignal, timeout]) : timeout
+  try {
+    const authPath = join(getCodexHomePath(codexHomePath), 'auth.json')
+    const auth: CodexAuthFile = JSON.parse(await readCodexBackendFile(authPath, signal))
+    const login = [
+      auth.tokens?.access_token,
+      auth.tokens?.refresh_token,
+      auth.tokens?.account_id,
+      auth.OPENAI_API_KEY
+    ]
+    return login.some(Boolean) ? JSON.stringify(login) : null
+  } catch {
+    return null
   }
 }
 

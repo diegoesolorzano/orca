@@ -40,10 +40,10 @@ function scanResult(
   return {
     selectedPath: TOPLEVEL,
     selectedPathKind: 'non_git_folder',
-    repos: absolutePaths.map((path, index) => ({
+    repos: absolutePaths.map((path) => ({
       path,
       displayName: path.split('/').pop() ?? path,
-      depth: 1 + index * 0
+      depth: 1
     })),
     truncated: false,
     timedOut: false,

@@ -37,7 +37,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, stat: statMock, cp: cpMock }
 })
 
-vi.mock('../../source-control/resolve-git-dir', () => ({ resolveGitDir: resolveGitDirMock }))
+vi.mock('../../source-control/resolve-git-dir', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveGitDir: resolveGitDirMock
+}))
 vi.mock('../../source-control/git-read-cache-invalidation', () => ({
   runWithGitReadCacheInvalidation: <T>(run: () => Promise<T>) => run()
 }))
@@ -54,8 +57,11 @@ const WORKTREE_GIT_DIR = join(REPO, '.git', 'worktrees', 'repo-feature')
 const statDirectory = { isDirectory: () => true }
 const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
 
+// An exact tracking ref keeps base resolution to one for-each-ref probe.
+const BASE = 'refs/remotes/origin/main'
+const BASE_OID = 'abc123'.padEnd(40, '0')
 const resolveRemoteBase = () => {
-  gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: 'abc123\n' }) // rev-parse refs/remotes/origin/main^{commit}
+  gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: `${BASE}\tcommit\t${BASE_OID}\t\t\n` }) // for-each-ref exact probe
 }
 
 describe('addWorktree on git-crypt repos', () => {
@@ -77,7 +83,7 @@ describe('addWorktree on git-crypt repos', () => {
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // config --local --replace-all branch.<branch>.base
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: 'true\n' }) // push.autoSetupRemote already set
 
-    await addWorktree(REPO, WORKTREE, BRANCH, 'origin/main')
+    await addWorktree(REPO, WORKTREE, BRANCH, BASE)
 
     expect(gitExecFileAsyncMock.mock.calls[1]?.[0]).toEqual([
       'worktree',
@@ -86,7 +92,7 @@ describe('addWorktree on git-crypt repos', () => {
       '-b',
       BRANCH,
       WORKTREE,
-      'abc123' // pinned to the probed base OID
+      `${BASE_OID}^{commit}` // pinned to the probed base OID
     ])
     expect(cpMock).not.toHaveBeenCalled()
     expect(gitExecFileAsyncMock.mock.calls.map((call) => call[0])).not.toContainEqual([
@@ -103,7 +109,7 @@ describe('addWorktree on git-crypt repos', () => {
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // config --local --replace-all branch.<branch>.base
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: 'true\n' }) // push.autoSetupRemote already set
 
-    await addWorktree(REPO, WORKTREE, BRANCH, 'origin/main')
+    await addWorktree(REPO, WORKTREE, BRANCH, BASE)
 
     expect(gitExecFileAsyncMock.mock.calls[1]).toEqual([
       [
@@ -114,7 +120,7 @@ describe('addWorktree on git-crypt repos', () => {
         '-b',
         BRANCH,
         WORKTREE,
-        'abc123' // pinned to the probed base OID
+        `${BASE_OID}^{commit}` // pinned to the probed base OID
       ],
       { cwd: REPO, timeout: 180_000 }
     ])
@@ -137,7 +143,7 @@ describe('addWorktree on git-crypt repos', () => {
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // config --local --replace-all branch.<branch>.base
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: 'true\n' }) // push.autoSetupRemote already set
 
-    await addWorktree(REPO, WORKTREE, BRANCH, 'origin/main')
+    await addWorktree(REPO, WORKTREE, BRANCH, BASE)
 
     expect(cpMock).toHaveBeenCalledWith(
       join(REPO, 'git-crypt'),
@@ -156,7 +162,7 @@ describe('addWorktree on git-crypt repos', () => {
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // config --local --replace-all branch.<branch>.base
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: 'true\n' }) // push.autoSetupRemote already set
 
-    await addWorktree(REPO, WORKTREE, BRANCH, 'origin/main', false, true)
+    await addWorktree(REPO, WORKTREE, BRANCH, BASE, false, true)
 
     const worktreeAddArgs = gitExecFileAsyncMock.mock.calls[1]?.[0] as string[]
     expect(worktreeAddArgs.filter((arg) => arg === '--no-checkout')).toHaveLength(1)
@@ -191,19 +197,16 @@ describe('addWorktree on git-crypt repos', () => {
   })
 
   it('rolls back the half-created worktree when the deferred checkout fails', async () => {
-    const beforeRemoval = `worktree ${REPO}\nHEAD abc123\nbranch refs/heads/main\n\nworktree ${WORKTREE}\nHEAD def456\nbranch refs/heads/${BRANCH}\n`
-    const afterPrune = `worktree ${REPO}\nHEAD abc123\nbranch refs/heads/main\n`
+    const beforeRemoval = `worktree ${REPO}\0HEAD ${BASE_OID}\0branch refs/heads/main\0\0worktree ${WORKTREE}\0HEAD ${BASE_OID}\0branch refs/heads/${BRANCH}\0\0`
     statMock.mockResolvedValueOnce(statDirectory) // <repo>/.git/git-crypt exists
     resolveRemoteBase()
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // worktree add --no-checkout
     gitExecFileAsyncMock.mockRejectedValueOnce(new Error('smudge filter git-crypt failed')) // checkout
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: beforeRemoval }) // worktree list before remove
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // worktree remove
-    gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // worktree prune
-    gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: afterPrune }) // worktree list after prune
     gitExecFileAsyncMock.mockResolvedValueOnce({ stdout: '' }) // branch -D (rollback force-deletes the fresh branch)
 
-    await expect(addWorktree(REPO, WORKTREE, BRANCH, 'origin/main')).rejects.toThrow(
+    await expect(addWorktree(REPO, WORKTREE, BRANCH, BASE)).rejects.toThrow(
       'smudge filter git-crypt failed'
     )
 
@@ -211,6 +214,7 @@ describe('addWorktree on git-crypt repos', () => {
       'worktree',
       'remove',
       '--force',
+      '--',
       WORKTREE
     ])
     expect(gitExecFileAsyncMock.mock.calls.map((call) => call[0])).toContainEqual([

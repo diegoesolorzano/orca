@@ -4,10 +4,11 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTranslate } from '@/i18n/use-translate'
 import { getWorktreeStatusLabel } from '@/lib/workspace/activity/worktree-status'
-import type { WorktreeStatus } from '../../../../../../shared/worktree/row-display/worktree-status-rollup'
-import type { LineageChildRef } from '../../../../../../shared/sidebar-list/row-types'
+import type { WorktreeStatus } from '#shared/worktree/row-display/worktree-status-rollup'
+import type { LineageChildRef } from '#shared/sidebar-list/row-types'
 import { cn } from '@/lib/class-names'
 import { observeOffscreenAnimation } from '@/lib/window-activity/offscreen-animation-pause'
+import { handlePulseAnimationStart } from '@/components/ui/shared-animation-clock'
 import StatusIndicator from '../surface/StatusIndicator'
 import { useHostScopedWorktreeActivityStatuses } from '../activity/use-worktree-activity-statuses'
 import {
@@ -134,7 +135,8 @@ export function WorktreeLineageToggle({
                     <span className="inline-flex size-2.5 shrink-0 items-center justify-center">
                       <span
                         ref={observeOffscreenAnimation}
-                        className="block size-1.5 rounded-full bg-agent-working animate-pulse"
+                        onAnimationStart={handlePulseAnimationStart}
+                        className="block size-1.5 rounded-full bg-agent-working agent-working-pulse"
                       />
                     </span>
                   ) : (

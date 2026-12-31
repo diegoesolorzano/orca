@@ -40,6 +40,18 @@ Tests: `src/main/git/worktrees/creation/worktree-git-crypt.test.ts` (6 casos).
 Limitacion conocida: solo path local; el relay SSH (`src/relay/git-handler-worktree-ops.ts`)
 quedo sin cambios porque solo dispone de un ejecutor `git` (sin file ops remotas).
 
+## Parche de producto: aviso de repos anidados al crear worktree
+
+`src/main/git/nested-repo-warning.ts` (`detectUntrackedNestedRepos`) escanea con
+`createLocalNestedRepoScanFilesystem` (exportado por el fork desde
+`project-groups/nested-repo-discovery.ts`) y devuelve `nestedRepos` en `CreateWorktreeResult`.
+El scan arranca al inicio de `performLocalWorktreeCreate` en
+`src/main/workspaces/creation/local/create-local-worktree.ts` (flujo IPC de escritorio) y se
+agrega al resultado de `buildLocalCreateResult`. El renderer lo muestra con
+`store/slices/worktrees/create/nested-repos-toast.ts` (llamado en `create-worktree.ts`).
+Limitación: el twin del runtime (`runtime/workspaces/creation/runtime-local-worktree-create.ts`)
+no lleva el aviso.
+
 ## Parche de producto: agentes `minimax` / `zai` (y wrapper `kimi`)
 
 Reconocimiento en Orca de "agentes" que en realidad son **Claude Code apuntando a
@@ -181,8 +193,11 @@ que **Cmd+Q siempre pida confirmación**, con **cancelación segura**.
   - **Al mergear upstream:** si vuelve a aparecer teardown irreversible en `before-quit`,
     moverlo a `will-quit` (cancelar Cmd+Q debe dejar Orca 100% funcional).
 - Archivos: `use-terminal-editor-close-foundation.ts` (`proceedToNativeWindowClose` abre el
-  diálogo con kind `'quit'` aunque no haya nada corriendo), `TerminalWorkspaceDialogs.tsx`
-  (textos "Quit Orca?").
+  diálogo con kind `'quit'` aunque no haya nada corriendo; la decisión vive en
+  `terminal/workspace-files/fork-quit-confirm.ts`), `TerminalWorkspaceDialogs.tsx`
+  (textos "Quit Orca?"). El test de upstream `use-terminal-window-close-unsaved-files.test.ts`
+  mockea `fork-quit-confirm` para fijar el quit silencioso de upstream; el prompt del fork
+  lo cubre `use-terminal-editor-close-foundation.window-close.test.tsx`.
   Desde el merge 2026-11-11 el fork ya NO tiene `abortWindowClose` ni `window:quit-aborted`:
   usa el `cancelWindowClose` de upstream.
 - Desde 1.4.176 el fork ADOPTA `confirmNativeWindowClose` de upstream (dispara un
@@ -212,9 +227,8 @@ de las de VS Code (`sourceName: 'orca'`).
 - **Invariante (crash real, no teórico):** `client.ts` usa `fetch` global (undici) y solo
   lee `res.ok`. Un response body sin consumir puede **tumbar el proceso entero**
   (orca#8695), así que cada llamada hace `await cancelUnreadResponseBody(res)` antes de
-  leer `res.ok`. El guard `src/main/global-fetch-call-site-audit.test.ts` lo verifica:
-  al agregar o mover una llamada a `fetch` aquí hay que actualizar su conteo en
-  `AUDITED_GLOBAL_FETCH_LINES` (`main/time-tracker/client.ts` → 2).
+  leer `res.ok`. Upstream borró el guard `global-fetch-call-site-audit.test.ts` (#25791):
+  ya no hay test que lo vigile, así que revisar a mano al tocar una llamada a `fetch` aquí.
 - Copias i18n nuevas usan claves `fork.terminal.quitConfirm.*` con fallback en inglés
   (`translate` cae al fallback si la clave no existe; no rompe el pipeline i18n).
 
@@ -298,14 +312,15 @@ open -a Orca
   recibe el feed oficial y muestra "Update Available" — se conserva a proposito
   como NOTIFICACION de releases upstream — pero NO descarga ni instala. Flag
   unica: `src/shared/fork-build.ts` → `FORK_SELF_UPDATE_DISABLED`. Capas:
-  - `src/main/updater.ts`: el flag entra como primer término del
-    `autoInstallOnAppQuit` de upstream (`!FORK_SELF_UPDATE_DISABLED && …`) — nada se
-    aplica al salir. Al mergear, upstream reescribe esa línea seguido; reaplicar el
-    término, no restaurar la asignación vieja del fork.
-  - `src/main/window/attach-main-window-services.ts`: IPC `updater:download` y
+  - `src/main/updater/lifecycle/updater-setup.ts`: el flag entra como primer término de
+    `quitTimeInstall.setSupported(!FORK_SELF_UPDATE_DISABLED && …)`: nada se instala al
+    salir. Al mergear, upstream reescribe esa línea seguido; reaplicar el término, no
+    restaurar la asignación vieja del fork.
+  - `src/main/updater/lifecycle/updater-ipc-handlers.ts`: IPC `updater:download` y
     `updater:quitAndInstall` no-opean en modo fork (limite de entrada; la logica
-    core de updater.ts queda intacta para sus tests).
-  - UI: `UpdateCard.tsx` (`ForkUpdateAvailableCard` + `handleUpdate` no-op) y
+    core del updater queda intacta para sus tests).
+  - UI: `maintenance/update-card/UpdateCard.tsx` (`handleUpdate` no-op y early-return a
+    `ForkUpdateAvailableCard.tsx`, archivo propio) y
     `GeneralUpdateSettingsSection.tsx` (oculta "Install Update"/"Restart to
     Update", texto fork-aware).
   - **`ForkUpdateAvailableCard` es un componente APARTE, a propósito.** Antes el fork
@@ -385,6 +400,52 @@ corepack pnpm run build:desktop \
 ./scripts/fork-swap-app.sh              # en una terminal FUERA de Orca
 ./scripts/fork-sync-provider-hooks.sh   # re-sincroniza hooks de kimi/minimax/zai
 ```
+
+### Merge 2026-12-10 → 2026-12-31 (15992 commits): 14 conflictos
+
+- **Creación de worktree en main:** upstream borró `src/main/ipc/worktrees/worktree-remote.ts`
+  (#83554) y movió el flujo a `src/main/workspaces/creation/local/create-local-worktree.ts`; el
+  `nestedReposPromise` del fork se re-cableó ahí (el resultado se arma en `local-create-result.ts`,
+  que queda 100% upstream). Ver la sección del aviso de repos anidados.
+- `worktree-add.ts`: upstream agregó la creación por plantilla CoW (`addWorktreeWithCowTemplate`).
+  En repos git-crypt `useCowTemplate` queda en `false` (`!gitCrypt.deferCheckout`), porque la
+  plantilla materializa archivos antes de que existan las keys; el `noCheckout || deferCheckout`
+  va a `runWorktreeAddWithMissingRegistrationRecovery`. Upstream ahora resuelve la base con
+  `for-each-ref` exacto, fija el start point como `<oid>^{commit}` y el rollback usa
+  `worktree remove --force -- <path>` sin `prune`: `worktree-git-crypt.test.ts` se ajustó a esas
+  formas (base `refs/remotes/origin/main`, OID de 40 chars); la conducta del parche no cambió.
+- `nested-repo-discovery.ts`: `createLocalNestedRepoScanFilesystem` sigue exportado y adopta la
+  detección nueva de upstream (`inspectGitRepoForRegistrationAsync(path).isRepo`, sin el fallback
+  `hasGitMarker`).
+- **Updater:** `implicitInstallOnQuit` pasó a `QuitTimeInstall` (`install/quit-time-install.ts`);
+  el guard va en `quitTimeInstall.setSupported(!FORK_SELF_UPDATE_DISABLED && …)`. El IPC
+  `updater:quitAndInstall` ahora recibe `{ afterDownload }` y sigue con el gate; el nuevo
+  `updater:getInstallReadiness` es solo lectura y no se gatea. `fork-update-status-row-policy.ts`
+  deriva `UpdateStatusActionKind` del modelo (upstream dejó de exportarlo).
+  Efecto: como `canDownloadAutomatically` exige `quitTimeInstall.isSupported`, el guard también
+  apaga las descargas automáticas nuevas; `update-downloads.test.ts` quedó fork-aware por eso.
+- `UpdateCard.tsx`: `ForkUpdateNotice` + `ForkUpdateAvailableCard` salieron a
+  `maintenance/update-card/ForkUpdateAvailableCard.tsx` para dejar el archivo de upstream con solo
+  el early-return. `GeneralUpdateSettingsSection.tsx`: la nota del fork va dentro del nuevo bloque
+  "Check for updates" (upstream lo envolvió en `isWebClientLocation()` y sumó `AutomaticUpdatesSetting`).
+- **Activity:** `sameActivityProjectionStoreInputs` ahora recorre `activityProjectionKeys`; el fork
+  agrega `paneForegroundAgentByPaneKey` a esa lista. `activity-event-builder.ts`: solo imports (`#shared`).
+- **Redraw:** `terminal-shortcut-policy.ts` pasó a tablas de bindings; el fork agrega
+  `['terminal.redraw', { type: 'redrawActivePane' }]` a `FIRST_PRESS_ACTION_BINDINGS`. El test
+  `*.redraw.test.ts` usa la firma nueva `(event, context)`.
+- **Cmd+Q:** upstream agregó `endWindowClose`/`PendingWindowClose`; el fork solo conserva el kind
+  `'quit'`, ahora decidido por `fork-quit-confirm.ts` (`forkConfirmsIdleClose`). El test nuevo de
+  upstream `use-terminal-window-close-unsaved-files.test.ts` mockea ese archivo para fijar el quit
+  silencioso de upstream. El mock del test del fork pasó a parcial (`WINDOW_CLOSE_PROBE_TIMEOUT_MS`).
+- `create-worktree.ts` (renderer): imports + `showNestedReposToast` junto a
+  `showWorktreeCreateWarningToast(result)`.
+- `electron-builder.config.cjs`: `notarize: isMacRelease && !hourlyMacDaemon` de upstream + la
+  `identity` de firma local del fork.
+- **max-lines:** upstream subió el límite a 500 (líneas no vacías ni de comentario) para `*.ts(x)`.
+- `nested-repo-warning.test.ts`: `depth: 1 + index * 0` → `depth: 1` (regla nueva `erasing-op`).
+- **Cubierto por upstream:** #82984 (commit 3827198443c) reanuda una terminal de Claude restaurada
+  en la carpeta de config donde vive su transcript; eso arregla el resume de sesiones de wrappers
+  con `CLAUDE_CONFIG_DIR` (zai/kimi/minimax) en la cuenta equivocada.
 
 ### Merge 2026-12-07 → 2026-12-10 (1040 commits): 2 conflictos
 

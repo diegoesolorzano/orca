@@ -1,14 +1,17 @@
-import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
-import { agentSessionLeaseIsReleased } from '../../../../shared/agent-session/lifecycle/leases/agent-session-lease-adjudication'
+import { isHostOwnedWslMovedRepo } from '../../../persistence/moving-wsl-projects/desktop-state/wsl-moved-chat-record-lookup'
+import type { AgentSessionRecord } from '#shared/agent-session/lifecycle/agent-session-record'
+import { agentSessionLeaseIsReleased } from '#shared/agent-session/lifecycle/leases/agent-session-lease-adjudication'
 import {
   LOCAL_EXECUTION_HOST_ID,
   normalizeExecutionHostId
-} from '../../../../shared/execution-host/execution-host'
-import { parseWslUncPath } from '../../../../shared/file-access/wsl-paths'
-import { isFloatingWorkspaceId } from '../../../../shared/workspace/identity/floating-workspace-worktree'
-import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '../../../../shared/workspace-cleanup/workspace-cleanup-evaluation'
-import { splitWorktreeId } from '../../../../shared/worktree/id'
+} from '#shared/execution-host/execution-host'
+import { parseWslUncPath } from '#shared/file-access/wsl-paths'
+import { isFloatingWorkspaceId } from '#shared/workspace/identity/floating-workspace-worktree'
+import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '#shared/workspace-cleanup/workspace-cleanup-evaluation'
+import { splitWorktreeId } from '#shared/worktree/id'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { JournalIndeterminateWriteError } from '../../../native-chat/agent-session-journal/sql-writer/journal-sql-owner-worker'
+import { forgetHostChatFiles } from '../../../native-chat/chat-files/chat-file-cleanup'
 import { agentSessionRecordLastUsedAt } from '../../../runtime/agent-session/records/agent-session-record-forget'
 import type { RuntimeStore } from '../../../runtime/construction/runtime-store-contract'
 import type { ChatHistoryCleanupAgentTotals } from '../../../telemetry/deleted-chats-telemetry'
@@ -20,14 +23,14 @@ import {
   type GoneFolderGroupKeptCounts
 } from './gone-workspace-folder-groups'
 
-export type NativeChatSweepClassification =
+type NativeChatSweepClassification =
   | { kind: 'candidate'; path: string }
   | { kind: 'outOfScope' }
   | { kind: 'activeOrOpen' }
   | { kind: 'idleGrace' }
 
 /** Classifies a native chat for workspace-deletion cleanup without touching the filesystem. */
-export function classifyNativeChatForSweep(
+function classifyNativeChatForSweep(
   record: AgentSessionRecord,
   now: number,
   botsRoots?: string | readonly string[] | null
@@ -41,9 +44,14 @@ export function classifyNativeChatForSweep(
   }
   let path: string | undefined
   if (location.workspaceKind === 'git-worktree') {
-    const worktreePath = splitWorktreeId(location.workspaceId)?.worktreePath
-    if (worktreePath && !parseWslUncPath(worktreePath)) {
-      path = worktreePath
+    const worktree = splitWorktreeId(location.workspaceId)
+    // A project moved off a mapped drive leaves its chats here; the letter may lead elsewhere now.
+    if (
+      worktree &&
+      !parseWslUncPath(worktree.worktreePath) &&
+      !isHostOwnedWslMovedRepo(worktree.repoId)
+    ) {
+      path = worktree.worktreePath
     }
   } else if (location.workspaceKind === 'folder' && !isFloatingWorkspaceId(location.workspaceId)) {
     const launchDirectory = record.launchDirectory
@@ -67,7 +75,7 @@ export function classifyNativeChatForSweep(
  * The workspace folder of a chat this host ran natively in a git worktree or bot home and nothing
  * holds now. A chat's location never moves, so its workspace is where all its history belongs.
  */
-export function nativeChatWorkspaceFolder(
+function nativeChatWorkspaceFolder(
   record: AgentSessionRecord,
   now: number,
   botsRoots?: string | readonly string[] | null
@@ -76,13 +84,29 @@ export function nativeChatWorkspaceFolder(
   return classified.kind === 'candidate' ? classified.path : null
 }
 
+export function nativeWorkspaceChats(
+  records: readonly AgentSessionRecord[],
+  now: number,
+  botsRootPaths: readonly string[]
+): { path: string; chat: AgentSessionRecord }[] {
+  return records.flatMap((record) => {
+    const path = nativeChatWorkspaceFolder(record, now, botsRootPaths)
+    return path ? [{ path, chat: record }] : []
+  })
+}
+
 /**
  * Only an installed chat host has reconciled every lease since launch and knows which chats are
  * open; without one, every saved lease reads unreconciled and nothing could be proven at rest.
  */
 export function listHostNativeChats(): AgentSessionRecord[] {
   const store = getStructuredAgentSessionHost()?.deps.store
-  return store && !store.readOnly ? store.listRecords() : []
+  return store && !store.readOnly ? store.listRecords('deletion') : []
+}
+
+export type OrcaChatDeletionObserver = {
+  started: (sessionId: string) => void
+  settled: (sessionId: string, deleted: boolean | null) => void
 }
 
 /**
@@ -92,7 +116,8 @@ export function listHostNativeChats(): AgentSessionRecord[] {
  */
 export async function forgetHostNativeChats(
   chats: readonly AgentSessionRecord[],
-  shouldForget: (chat: AgentSessionRecord) => Promise<boolean>
+  shouldForget: (chat: AgentSessionRecord) => Promise<boolean>,
+  observer?: OrcaChatDeletionObserver
 ): Promise<ChatHistorySweepResult> {
   const result: ChatHistorySweepResult = { deleted: 0, failed: 0, freedBytes: 0 }
   for (const chat of [...chats].sort((left, right) => right.createdAt - left.createdAt)) {
@@ -112,18 +137,29 @@ export async function forgetHostNativeChats(
         if (host.hasSession(sessionId) || host.deps.hasOpenDispatch?.(chat)) {
           return false
         }
-        const tabShown = host.isSessionTabVisible(sessionId)
-        const deleted = await host.deps.store.forgetIdleChat(
-          { sessionId, location, idleBefore: Date.now() - WORKSPACE_CLEANUP_RULE_GRACE_MS },
-          () => shouldForget(chat)
-        )
+        const tabShown = host.tabs.isSessionTabVisible(sessionId)
+        let deleted: boolean | 'uncopied'
+        try {
+          deleted = await host.deps.store.forgetIdleChat(
+            { sessionId, location, idleBefore: Date.now() - WORKSPACE_CLEANUP_RULE_GRACE_MS },
+            () => shouldForget(chat),
+            observer ? () => observer.started(sessionId) : undefined
+          )
+        } catch (error) {
+          observer?.settled(
+            sessionId,
+            error instanceof JournalIndeterminateWriteError ? null : false
+          )
+          throw error
+        }
+        observer?.settled(sessionId, deleted === true)
         if (deleted === true && tabShown) {
           await closeForgottenChatTab(host, sessionId)
         }
         if (deleted === true) {
           // Status readers retain rows; a usage-limit stop would stay on the worker's parent chat.
           host.mutations.removeStatus([{ sessionId, agent: provider }])
-          await host.deleteSessionCheckpoints?.(sessionId)?.catch(() => {})
+          await forgetHostChatFiles(host, chat).catch(() => {})
         }
         return deleted
       })
@@ -144,7 +180,7 @@ async function closeForgottenChatTab(
   host: NonNullable<ReturnType<typeof getStructuredAgentSessionHost>>,
   sessionId: string
 ): Promise<void> {
-  await host.setSessionTabVisibility(sessionId, false).catch((error: unknown) => {
+  await host.tabs.setSessionTabVisibility(sessionId, false).catch((error: unknown) => {
     console.warn('[workspace-cleanup] Closing a deleted chat tab failed', error)
   })
 }
@@ -164,6 +200,7 @@ export async function sweepNativeChatsWithTelemetry(input: {
     shouldForget: (chat: AgentSessionRecord) => Promise<boolean>
   ) => Promise<ChatHistorySweepResult>
   isOrcaChatsEnabled?: () => boolean
+  nativeBudgetEndsAt?: number
 }): Promise<{
   result: ChatHistorySweepResult
   totals: ChatHistoryCleanupAgentTotals
@@ -210,6 +247,7 @@ export async function sweepNativeChatsWithTelemetry(input: {
       parentIds: input.parentIds,
       botsRoot: input.botsRoot,
       isEnabled: isOrcaChatsEnabled,
+      budgetEndsAt: input.nativeBudgetEndsAt,
       kept: groupKept,
       onKept: () => {
         totals.kept += 1

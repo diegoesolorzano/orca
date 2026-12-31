@@ -2,13 +2,14 @@ import {
   computerUseClickModifiersValidationMessage,
   computerUseHotkeyValidationMessage,
   computerUsePressKeyValidationMessage
-} from '../../shared/computer/computer-use-key-spec'
+} from '#shared/computer/computer-use-key-spec'
 import {
   getOptionalImageFormatFlag,
   getOptionalNonNegativeIntegerFlag,
   getOptionalNumberFlag,
   getOptionalPositiveIntegerFlag,
   getOptionalStringFlagAllowingEmpty,
+  getPresentNonNegativeIntegerFlag,
   getRequiredStringFlag
 } from '../arguments/flags'
 import { getFlagOrStdinPayload } from '../arguments/flag-or-stdin-payload'
@@ -25,8 +26,8 @@ export function getComputerWindowTargetFlags(flags: Map<string, string | boolean
   windowId?: number
   windowIndex?: number
 } {
-  const windowId = getOptionalNonNegativeIntegerFlag(flags, 'window-id')
-  const windowIndex = getOptionalNonNegativeIntegerFlag(flags, 'window-index')
+  const windowId = getPresentNonNegativeIntegerFlag(flags, 'window-id')
+  const windowIndex = getPresentNonNegativeIntegerFlag(flags, 'window-index')
   validateExclusiveWindowTarget(windowId, windowIndex)
   return {
     ...(windowId !== undefined ? { windowId } : {}),
@@ -165,7 +166,7 @@ export async function getComputerTypeTextActionFlags(
   flags: Map<string, string | boolean>
 ): Promise<{ elementIndex?: number; text: string }> {
   return {
-    elementIndex: getOptionalNonNegativeIntegerFlag(flags, 'element-index'),
+    elementIndex: getPresentNonNegativeIntegerFlag(flags, 'element-index'),
     ...(await getComputerTextActionFlags(flags))
   }
 }

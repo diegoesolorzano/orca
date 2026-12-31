@@ -23,16 +23,13 @@ describe('resolveTerminalShortcutAction redraw (fork)', () => {
     expect(
       resolveTerminalShortcutAction(
         event({ key: 'l', code: 'KeyL', metaKey: true, altKey: true }),
-        true
+        { isMac: true }
       )
     ).toEqual({ type: 'redrawActivePane' })
     expect(
       resolveTerminalShortcutAction(
         event({ key: 'l', code: 'KeyL', ctrlKey: true, altKey: true }),
-        false,
-        'false',
-        0,
-        true
+        { isMac: false, isWindows: true }
       )
     ).toEqual({ type: 'redrawActivePane' })
   })

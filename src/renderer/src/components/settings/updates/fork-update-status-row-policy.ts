@@ -1,5 +1,7 @@
 import { FORK_SELF_UPDATE_DISABLED } from '../../../../../shared/fork-build'
-import type { UpdateStatusActionKind, UpdateStatusRowModel } from './update-status-row-model'
+import type { UpdateStatusRowModel } from './update-status-row-model'
+
+type UpdateStatusActionKind = UpdateStatusRowModel['action']['kind']
 
 // Why (fork): installing the official release would drop the local patches, so the About row
 // never offers download/install; the fork updates by merging upstream and rebuilding.

@@ -14,7 +14,8 @@ const { assessWindowCloseRunningWorkMock, confirmWindowCloseMock } = vi.hoisted(
   confirmWindowCloseMock: vi.fn()
 }))
 
-vi.mock('../tab-lifecycle/window-close-running-work', () => ({
+vi.mock('../tab-lifecycle/window-close-running-work', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   assessWindowCloseRunningWork: assessWindowCloseRunningWorkMock
 }))
 vi.mock('../../../app-shell/shutdown/window-close-request-coordinator', () => ({

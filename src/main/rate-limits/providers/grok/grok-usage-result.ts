@@ -7,6 +7,7 @@ import type {
   UsageRateLimitMetadata
 } from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
 import type { GrokAuthSession } from './grok-auth'
+import { formatUsageLimitResetClock } from '../../../../shared/agent-session/failures/agent-session-usage-limit'
 
 const WEEKLY_WINDOW_MINUTES = 10_080
 const MONTHLY_WINDOW_MINUTES = 43_200
@@ -76,17 +77,17 @@ export function grokUsageResult(
 }
 
 export function parseGrokResetDescription(isoString: string | null | undefined): string | null {
-  if (!isoString) {
-    return null
-  }
-  const date = new Date(isoString)
-  if (Number.isNaN(date.getTime())) {
-    return null
-  }
-  const isToday = date.toDateString() === new Date().toDateString()
-  return isToday
-    ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-    : date.toLocaleDateString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  const resetsAt = isoString ? Date.parse(isoString) : Number.NaN
+  return Number.isNaN(resetsAt)
+    ? null
+    : formatUsageLimitResetClock(resetsAt, Date.now(), undefined, { short: true })
+}
+
+/** Undefined when the login is unnamed, so two unnamed logins never count as the same one. */
+export function grokLoginIdentity(
+  session: Pick<GrokAuthSession, 'email' | 'userId'>
+): string | undefined {
+  return session.userId?.trim() || session.email?.trim() || undefined
 }
 
 export function billingUsageResult(
@@ -107,12 +108,16 @@ export function billingUsageResult(
     status: 'ok',
     usageMetadata: {
       source: 'oauth',
-      authProvenance: provenance
+      authProvenance: provenance,
+      loginIdentity: grokLoginIdentity(session)
     }
   }
 }
 
-export function grokHelpListsSubcommand(help: string, command: 'usage' | 'sessions'): boolean {
+export function grokHelpListsSubcommand(
+  help: string,
+  command: 'usage' | 'sessions' | 'models'
+): boolean {
   const lines = stripAnsiEscapeSequences(help).split(/\r?\n/)
   let inCommands = false
   let sawCommandsHeader = false
@@ -143,9 +148,22 @@ export function grokHelpListsSubcommand(help: string, command: 'usage' | 'sessio
   return false
 }
 
+export function grokRefusedPlanUsage(output: string): boolean {
+  return /can['\u2019]?t show your plan['\u2019]?s usage here/i.test(
+    stripAnsiEscapeSequences(output)
+  )
+}
+
+/** Whether the CLI's argument parser refused `usage --json`, so this binary cannot report usage. */
+export function grokRejectedUsageCommand(output: string): boolean {
+  return /unknown (?:command|subcommand|flag)|unrecognized (?:command|subcommand|option|flag|argument)|unexpected argument/i.test(
+    output
+  )
+}
+
 export function parseGrokCliUsageStdout(
   stdout: string,
-  session: GrokAuthSession
+  session: Pick<GrokAuthSession, 'email' | 'userId'>
 ): ProviderRateLimits | null {
   const trimmed = stdout.trim()
   const start = trimmed.indexOf('{')
@@ -184,6 +202,6 @@ export function parseGrokCliUsageStdout(
     updatedAt: Date.now(),
     error: null,
     status: 'ok',
-    usageMetadata: { source: 'cli', authProvenance }
+    usageMetadata: { source: 'cli', authProvenance, loginIdentity: grokLoginIdentity(session) }
   }
 }

@@ -3,22 +3,21 @@ import {
   getStructuredAgentSessionTabsByPaneKey,
   structuredTabsByPaneKey,
   type StructuredTab
-} from '@/components/native-chat/session/status/structured-agent-session-tabs'
+} from '@/runtime/native-chat/tab-inventory/structured-agent-session-tabs'
 import type {
   AgentStatusEntry,
   AgentStatusOrchestrationContext
-} from '../../../../../shared/agent-status/contracts/agent-status-types'
-import type { MigrationUnsupportedPtyEntry } from '../../../../../shared/agent-status/contracts/agent-status-ipc-payload'
-import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+} from '#shared/agent-status/contracts/agent-status-types'
+import type { MigrationUnsupportedPtyEntry } from '#shared/agent-status/contracts/agent-status-ipc-payload'
+import type { ExecutionHostId } from '#shared/execution-host/execution-host'
 import type { StructuredChatTabNames } from '@/runtime/native-chat/naming/structured-chat-tab-name'
-import type { Repo } from '../../../../../shared/repository/repo-types'
-import type { Tab } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
-import type { TerminalTab } from '../../../../../shared/workspace-layout/terminal-tab-types'
-import type { Worktree } from '../../../../../shared/worktree/types'
-import type { TerminalAgent } from '../../../../../shared/agent-status/identity/terminal-agent'
+import type { Repo } from '#shared/repository/repo-types'
+import type { Tab } from '#shared/workspace-layout/tab-groups/tab-types'
+import type { TerminalTab } from '#shared/workspace-layout/terminal-tab-types'
+import type { Worktree } from '#shared/worktree/types'
+import type { TerminalAgent } from '#shared/agent-status/identity/terminal-agent'
 import type { ActivityLiveAgentSnapshot } from '../threads/activity-thread-types'
 import { capActivityEventsWithHistory } from './activity-event-cap'
-import './activity-pane-events'
 import {
   resolveActivityTabIndexes,
   type ActivityEventBuildCache
@@ -72,7 +71,8 @@ export type BuildActivityEventsArgs = {
   repoMap: Map<string, Repo>
   repos?: readonly Repo[]
   resolveWorktree?: (worktreeId: string, executionHostId?: ExecutionHostId) => Worktree | undefined
-  /** Every value resolveWorktree reads; without them a cached build cannot reuse any pane. */
+  confirmsWorktreeAbsence?: (worktreeId: string, hostId: ExecutionHostId) => boolean
+  /** Every value the worktree resolvers read; without them a cached build cannot reuse any pane. */
   resolveWorktreeInputs?: readonly unknown[]
   acknowledgedAgentsByPaneKey: Record<string, number>
   /** Per-pane "Clear completed" cutoffs; events stamped at or before the cutoff are hidden. */
@@ -80,6 +80,34 @@ export type BuildActivityEventsArgs = {
   /** Fork: process-table foreground agent per pane, groups Claude Code wrappers under their real name. */
   paneForegroundAgentByPaneKey?: Record<string, { agent: TerminalAgent | null }>
   now: number
+}
+
+export function activityPaneContext(
+  args: BuildActivityEventsArgs,
+  cache?: ActivityEventBuildCache,
+  t?: Translate
+) {
+  const { indexes: tabIndexes, changedTabIds } = resolveActivityTabIndexes(args, cache)
+  const { context: tabContext, hosts: tabHostIndex } = tabIndexes
+  const owners = resolveActivityOwnerCache(args, tabIndexes, cache, t)
+  const ownerCache = owners.entries
+  const ownerGeneration = owners.generation
+  const representedTabs = args.structuredTabs
+    ? structuredTabsByPaneKey(args.structuredTabs)
+    : getStructuredAgentSessionTabsByPaneKey(args.unifiedTabsByWorktree)
+  const ptyIdsByTabId = args.ptyIdsByTabId ?? EMPTY_PTY_IDS_BY_TAB_ID
+  const paneBuildCtx: LivePaneBuildContext = {
+    args,
+    cache,
+    tabContext,
+    tabHostIndex,
+    ownerCache,
+    ownerGeneration,
+    representedTabs,
+    ptyIdsByTabId,
+    t
+  }
+  return { paneBuildCtx, changedTabIds }
 }
 
 export function buildActivityEvents(
@@ -97,16 +125,10 @@ export function buildActivityEvents(
     cache.lastLive = undefined
     cache.lastResult = undefined
   }
-  const { indexes: tabIndexes, changedTabIds } = resolveActivityTabIndexes(args, cache)
-  const { context: tabContext, hosts: tabHostIndex } = tabIndexes
-  const owners = resolveActivityOwnerCache(args, tabIndexes, cache, t)
-  const ownerCache = owners.entries
-  const ownerGeneration = owners.generation
+  const { paneBuildCtx, changedTabIds } = activityPaneContext(args, cache, t)
+  const { tabContext, tabHostIndex, ownerCache, ownerGeneration, representedTabs, ptyIdsByTabId } =
+    paneBuildCtx
   const hasUnsupported = hasOwnEntry(args.migrationUnsupportedByPtyId)
-  const representedTabs = args.structuredTabs
-    ? structuredTabsByPaneKey(args.structuredTabs)
-    : getStructuredAgentSessionTabsByPaneKey(args.unifiedTabsByWorktree)
-  const ptyIdsByTabId = args.ptyIdsByTabId ?? EMPTY_PTY_IDS_BY_TAB_ID
   const hasReadMarkAliases = hasLoadedChatReadMarkAliases()
 
   const diff = diffActivityBuildInputs({
@@ -146,17 +168,6 @@ export function buildActivityEvents(
     return result.output
   }
 
-  const paneBuildCtx: LivePaneBuildContext = {
-    args,
-    cache,
-    tabContext,
-    tabHostIndex,
-    ownerCache,
-    ownerGeneration,
-    representedTabs,
-    ptyIdsByTabId,
-    t
-  }
   const buildLivePane = (
     paneKey: string,
     entry: AgentStatusEntry,

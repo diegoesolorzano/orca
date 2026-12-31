@@ -1,9 +1,9 @@
 import { readFile, stat } from 'node:fs/promises'
-import { clampUsedPercent } from '../../../shared/agent-usage/display/usage-percentage-display'
+import { clampUsedPercent } from '#shared/agent-usage/display/usage-percentage-display'
 import type {
   AntigravityAccountUsage,
   ProviderRateLimits
-} from '../../../shared/agent-usage/rate-limits/rate-limit-types'
+} from '#shared/agent-usage/rate-limits/rate-limit-types'
 import {
   buildUsageReadingSeriesKey,
   cloneUsageReadingsSnapshot,
@@ -12,6 +12,7 @@ import {
   hasUsageReadingResetChanged,
   MAX_FUTURE_CLOCK_SKEW_SEC,
   MAX_POINTS_PER_SERIES,
+  thinUsageReadingPoints,
   MAX_SERIES_COUNT,
   parseUsageReadingSeriesKey,
   parseUsageReadingsSnapshot,
@@ -19,7 +20,7 @@ import {
   resolveUsageReadingAccountKey,
   USAGE_READINGS_RETENTION_SEC,
   type UsageReadingsSnapshot
-} from '../../../shared/agent-usage/rate-limits/usage-readings-types'
+} from '#shared/agent-usage/rate-limits/usage-readings-types'
 import { AtomicSnapshotWriter } from '../../persistence/atomic-snapshot-writer'
 import { PendingReadingsOps, readingsAccountKey } from './pending-readings-ops'
 
@@ -28,7 +29,7 @@ const WRITE_DEBOUNCE_MS = 5 * 60_000
 const MAX_READINGS_FILE_BYTES = 2 * 1024 * 1024
 const PRUNE_INTERVAL_SEC = 60 * 60
 
-export type UsageReadingsStoreOptions = {
+type UsageReadingsStoreOptions = {
   debounceMs?: number
   now?: () => number
 }
@@ -255,7 +256,7 @@ export class UsageReadingsStore {
       } else {
         series.points.push([tSec, used, resetsAtSec])
         if (series.points.length > MAX_POINTS_PER_SERIES) {
-          series.points.splice(0, series.points.length - MAX_POINTS_PER_SERIES)
+          series.points = thinUsageReadingPoints(series.points)
         }
       }
       changed = true

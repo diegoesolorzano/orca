@@ -1,4 +1,4 @@
-import { BoundedMap } from '../../../shared/collections/bounded-map'
+import { BoundedMap } from '#shared/collections/bounded-map'
 import type {
   ProviderTimelineEvent,
   ProviderTimelineJoin
@@ -25,7 +25,7 @@ export class AcpTimelineOwnership {
     this.dialect = dialect
     this.tools = new AcpToolTimeline(this.items)
     this.messages = new AcpTurnMessages(this.items, dialect.structuredPlanTasks === true)
-    this.stepBoundaries = new AcpTurnStepBoundaries(dialect.usageEndsModelStep === true)
+    this.stepBoundaries = new AcpTurnStepBoundaries(dialect)
   }
 
   operation(): { settled: (turn: string) => boolean; open: (turn: string) => void } {

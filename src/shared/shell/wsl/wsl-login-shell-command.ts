@@ -3,6 +3,7 @@ import { getFishCodexShellLaunchPreflight } from '../launch/agents/codex-shell-f
 import { FISH_CWD_REPORT_BLOCK } from '../fish-cwd-report'
 import { buildPosixStdoutFence, type PosixStdoutFence } from '../launch/posix-stdout-fence'
 import { quotePosixShell } from '../launch/shell-argument-quoting'
+import { wslShellExitMarkerPrintf } from './wsl-shell-exit-marker'
 
 /** Use --exec to preserve guest argv. WSL’s -- expands $name even without a shell, corrupting scripts such as awk field references; host escaping cannot reliably prevent it. */
 export function buildWslExecArgs(
@@ -50,8 +51,34 @@ export function buildWslCapturedLoginShellCommand(
 
 /** A bridge fish pane's `-C`: run after the user's config.fish, so it adds and never replaces. */
 export function getWslFishInitCommand(): string {
-  return `${getFishCodexShellLaunchPreflight()}${getFishClaudeShellFunction()}\n${FISH_CWD_REPORT_BLOCK}`
+  return `${getFishCodexShellLaunchPreflight()}${getFishClaudeShellFunction()}\n${FISH_CWD_REPORT_BLOCK}\n${WSL_FISH_SHELL_EXIT_MARKER}`
 }
+
+// `exit` reports its status so the host can tell fish's own exit from the distro stopping, then
+// exits with that same status. Ctrl-D, signals and a terminate never run it. A user's own `exit`
+// function stays. No report from a command substitution, a signal or event handler, or an exit
+// fish would refuse (jobs left, or more than one argument). A handler counts when any caller frame
+// is a function `functions --handlers` lists: a user's HUP handler that exits is a hangup.
+const WSL_FISH_SHELL_EXIT_MARKER = `if set -q fish_pid; and not functions -q exit
+    function exit
+        set -l __orca_status $status
+        if test (count $argv) -gt 1
+            builtin exit $argv
+            return
+        end
+        set -q argv[1]; and set __orca_status $argv[1]
+        set -l __orca_handlers (functions --handlers 2>/dev/null | string replace -rf '^\\S+ (\\S+)$' '$1')
+        set -l __orca_in_handler
+        for __orca_frame in (status stack-trace | string replace -rf "^in function '([^']*)'.*" '$1')[2..-1]
+            contains -- $__orca_frame $__orca_handlers; and set __orca_in_handler 1
+        end
+        if not status is-command-substitution; and not jobs -q; and not set -q __orca_in_handler[1]
+            and string match -qr '^[0-9]+$' -- $__orca_status
+            ${wslShellExitMarkerPrintf('$__orca_status')}
+        end
+        builtin exit $__orca_status
+    end
+end`
 
 // Mirrors the host scanner's OSC 777 ready marker; shared code cannot import the main-process constant.
 const WSL_SHELL_READY_MARKER_PRINTF = 'printf "\\033]777;orca-shell-ready\\007"'
@@ -109,6 +136,15 @@ export function buildWslInteractiveLoginShellCommand(): string {
     '  zsh)',
     '    if [ -n "${_orca_shell_ready_root:-}" ] && [ -d "${_orca_shell_ready_root}/zsh" ]; then',
     '      export ZDOTDIR="${_orca_shell_ready_root}/zsh"',
+    // zsh's wrapper does only what is listed, and the host can't know the guest's shell to list it.
+    // A pane with neither stays free of OSC 133, as a plain zsh pane is on the host.
+    // Without a chosen account the host passes the guest's own ~/.codex; .zshrc may name another.
+    '      _orca_codex_chosen="${ORCA_CODEX_HOME:-}"',
+    '      if [ "$_orca_codex_chosen" = "${HOME%/}/.codex" ]; then _orca_codex_chosen=""; fi',
+    '      if [ -n "${_orca_ready_pending}${_orca_codex_chosen}${ORCA_OPENCODE_CONFIG_DIR:-}${ORCA_OMP_STATUS_EXTENSION:-}" ]; then',
+    '        export ORCA_SHELL_FEATURES="overlay,markers${_orca_ready_pending:+,ready}"',
+    '        if [ -z "$_orca_codex_chosen" ]; then ORCA_SHELL_FEATURES="$ORCA_SHELL_FEATURES,user-codex-home"; fi',
+    '      fi',
     '      _orca_ready_pending=""',
     '    fi',
     '    ;;',

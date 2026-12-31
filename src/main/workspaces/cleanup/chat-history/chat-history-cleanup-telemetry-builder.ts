@@ -1,11 +1,11 @@
-import type {
-  AiVaultAgent,
-  AiVaultSession
-} from '../../../../shared/ai-vault/contracts/ai-vault-types'
+import { wslMappedDriveAnswers } from '../../../wsl/filesystem/wsl-mapped-drive-last-known'
+import { wslMappedDriveLetterForCheck } from '../../../wsl/filesystem/wsl-mapped-drive-last-known-read'
+import { areSafeCleanupPaths } from './folder-presence'
+import type { AiVaultAgent, AiVaultSession } from '#shared/ai-vault/contracts/ai-vault-types'
 import type { CodexRolloutDeleteKeptCounts } from '../../../codex/history/cleanup/codex-rollout-workspace-references'
 import { resolveConsent } from '../../../telemetry/consent'
 import { classifySession, type SweptSession } from './swept-transcript-eligibility'
-import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
+import type { GlobalSettings } from '#shared/settings/global-settings-types'
 import type {
   ChatHistoryCleanupAgentTotals,
   ChatHistoryCleanupKeptReason,
@@ -68,7 +68,7 @@ export function emptyCleanupTelemetry(
   }
 }
 
-export function pickTopKeptReason(
+function pickTopKeptReason(
   counts: Partial<Record<Exclude<ChatHistoryCleanupKeptReason, 'none'>, number>>
 ): ChatHistoryCleanupKeptReason {
   let top: ChatHistoryCleanupKeptReason = 'none'
@@ -83,7 +83,7 @@ export function pickTopKeptReason(
   return top
 }
 
-export function addAgentTotals(
+function addAgentTotals(
   target: ChatHistoryCleanupAgentTotals,
   source: ChatHistoryCleanupAgentTotals
 ): void {
@@ -141,7 +141,8 @@ export function recordTranscriptRemovalTotals(
 export function partitionSessionsForSweep(
   sessions: readonly SweptSession[],
   now: number,
-  agents: { claude: ChatHistoryCleanupAgentTotals; codex: ChatHistoryCleanupAgentTotals }
+  agents: { claude: ChatHistoryCleanupAgentTotals; codex: ChatHistoryCleanupAgentTotals },
+  unverifiedDrives: ReadonlySet<string> = new Set()
 ): {
   candidates: { path: string; chat: Pick<AiVaultSession, 'agent' | 'filePath'> }[]
   otherAgentCwds: string[]
@@ -152,8 +153,17 @@ export function partitionSessionsForSweep(
   const otherAgentCwds: string[] = []
   let idleGrace = 0
   let outOfScope = 0
+  const wslMappedDrives = wslMappedDriveAnswers()
   for (const session of sessions) {
     if (!session.cwd) {
+      continue
+    }
+    const paths = [session.cwd, session.filePath]
+    if (
+      !areSafeCleanupPaths(paths, wslMappedDrives) ||
+      paths.some((path) => unverifiedDrives.has(wslMappedDriveLetterForCheck(path) ?? ''))
+    ) {
+      outOfScope += 1
       continue
     }
     const status = classifySession(session, now)

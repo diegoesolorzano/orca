@@ -1,12 +1,28 @@
 import { useCallback, useRef, useState } from 'react'
 import { CLOSE_DIALOG_DEBOUNCE_MS } from '../workbench/terminal-workspace-model'
+import { forkConfirmsIdleClose } from './fork-quit-confirm'
 import {
   assessWindowCloseRunningWork,
+  WINDOW_CLOSE_PROBE_TIMEOUT_MS,
   type WindowCloseRunningWork
 } from '../tab-lifecycle/window-close-running-work'
 import type { TerminalWorkspaceProjectionController } from '../workbench/use-terminal-workspace-projection'
-import { prepareWindowCloseCheckpoint } from '../../../app-shell/shutdown/window-close-request-coordinator'
+import {
+  cancelWindowClose,
+  prepareWindowCloseCheckpoint
+} from '../../../app-shell/shutdown/window-close-request-coordinator'
 import { showShutdownCheckpointFailureToast } from '@/app-shell/shutdown/shutdown-checkpoint-failure-toast'
+import {
+  closeUntitledFilesDroppedOnClose,
+  keepDroppedEdits
+} from '../../editor/save/flush/discard-editor-file-changes'
+import {
+  restoreViewBeforeClosePrompts,
+  type StateBeforeClosePrompts
+} from './view-before-close-prompts'
+import { useAppStore } from '../../../store/index'
+
+export type PendingWindowClose = { isQuitting: boolean; stateBefore: StateBeforeClosePrompts }
 
 export function useTerminalEditorCloseFoundation(
   controller: TerminalWorkspaceProjectionController
@@ -30,16 +46,34 @@ export function useTerminalEditorCloseFoundation(
     closeDialogDebounceTimersRef.current.add(timer)
   }, [])
   const [windowCloseDialogOpen, setWindowCloseDialogOpen] = useState(false)
-  // Why: "running" and "could not reach the host" are different claims, and telling the user
-  // processes are running when the truth is that a host went quiet is the fabricated certainty
-  // docs/reference/ssh-execution-boundary.md forbids.
+  // Distinguish reported live work from unreachable hosts; loss of contact cannot prove running processes (docs/agents-md-refs/ssh-execution-boundary.md).
   // Why (fork): 'quit' is a Cmd+Q with nothing running; upstream quits silently there.
   const [windowCloseDialogKind, setWindowCloseDialogKind] = useState<
     Exclude<WindowCloseRunningWork['kind'], 'none'> | 'quit'
   >('running')
-  const windowCloseAfterDirtyRef = useRef<{ isQuitting: boolean } | null>(null)
+  const windowCloseAfterDirtyRef = useRef<PendingWindowClose | null>(null)
+
+  /** The window stays open: its close prompts go, and no answer to them counts. */
+  const endWindowClose = useCallback(() => {
+    keepDroppedEdits()
+    setWindowCloseDialogOpen(false)
+    const pendingClose = windowCloseAfterDirtyRef.current
+    windowCloseAfterDirtyRef.current = null
+    // A queued tab was asked to close by itself, so its prompt stays.
+    if (pendingClose && pendingEditorCloseQueueRef.current.length === 0) {
+      restoreViewBeforeClosePrompts(useAppStore.getState(), pendingClose.stateBefore)
+      setSaveDialogFileId(null)
+    }
+  }, [])
+
+  const cancelNativeWindowClose = useCallback(() => {
+    endWindowClose()
+    cancelWindowClose()
+  }, [endWindowClose])
 
   const confirmNativeWindowClose = useCallback(async () => {
+    // Bounded like the running-work probe: an unreachable host cannot trap the window.
+    await closeUntitledFilesDroppedOnClose(WINDOW_CLOSE_PROBE_TIMEOUT_MS)
     // Capture only after every close guard commits so canceled process prompts cannot consume App’s unload guard.
     const accepted = await prepareWindowCloseCheckpoint()
     if (accepted === null) {
@@ -48,17 +82,17 @@ export function useTerminalEditorCloseFoundation(
     if (!accepted) {
       // Report checkpoint-vetoed quits instead of silently trapping the window (#15352); dirty-file vetoes provide no reason.
       showShutdownCheckpointFailureToast()
-      window.api.ui.cancelWindowClose()
+      cancelNativeWindowClose()
       return
     }
     window.api.ui.confirmWindowClose()
-  }, [])
+  }, [cancelNativeWindowClose])
 
   const proceedToNativeWindowClose = useCallback(
     (isQuitting: boolean) => {
       void assessWindowCloseRunningWork({ isQuitting })
         .then((runningWork) => {
-          if (runningWork.kind === 'none' && !isQuitting) {
+          if (runningWork.kind === 'none' && !forkConfirmsIdleClose(isQuitting)) {
             void confirmNativeWindowClose()
             return
           }
@@ -87,6 +121,8 @@ export function useTerminalEditorCloseFoundation(
     setWindowCloseDialogOpen,
     windowCloseDialogKind,
     windowCloseAfterDirtyRef,
+    endWindowClose,
+    cancelNativeWindowClose,
     confirmNativeWindowClose,
     proceedToNativeWindowClose
   }
